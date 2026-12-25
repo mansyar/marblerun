@@ -8,7 +8,7 @@
     "dev": "pnpm run sync-assets && vite",
     "build": "pnpm run sync-assets && tsc --noEmit && vite build",
     "preview": "vite preview --port 4188",
-    "deploy:cf": "pnpm run build && wrangler pages deploy dist --project-name skyrail"
+    "deploy:cf": "pnpm run build && wrangler deploy"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.14.0",
