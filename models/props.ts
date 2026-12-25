@@ -170,6 +170,33 @@ function buildSweeper(): s.Part {
     return s.group("sweeper", ...parts);
 }
 
+// --- Breakable crystal smash wall (scaled along track right/Z at runtime) ---
+
+function buildSmashWall(): s.Part {
+    // Unit width = 1.0 m along Y (Three Z after bake), height ~1.15 m along Z (Three Y).
+    const parts: s.Part[] = [
+        boxAt("smPaneA", 0.09, 0.31, 0.96, 0, -0.32, 0.52),
+        boxAt("smPaneB", 0.09, 0.31, 1.04, 0, 0.0, 0.52),
+        boxAt("smPaneC", 0.09, 0.31, 0.96, 0, 0.32, 0.52),
+        boxAt("smBase", 0.14, 1.04, 0.11, 0, 0, 0.055),
+        boxAt("smCap", 0.14, 1.04, 0.09, 0, 0, 1.09),
+        boxAt("smPostL", 0.12, 0.08, 1.12, 0, 0.5, 0.56),
+        boxAt("smPostR", 0.12, 0.08, 1.12, 0, -0.5, 0.56),
+    ];
+    return s.group("smashWall", ...parts);
+}
+
+// --- Updraft wind vortex ring column (base at Z = 0, radius ~1.0 m) ---------
+
+function buildUpdraft(): s.Part {
+    const r0 = s.torus("upRing0", 0.92, 0.055);
+    const r1 = s.torus("upRing1", 0.84, 0.048);
+    s.at(r1, { z: 0.45 });
+    const r2 = s.torus("upRing2", 0.78, 0.042);
+    s.at(r2, { z: 0.92 });
+    return s.group("updraft", r0, r1, r2);
+}
+
 export default function bake(): Object3D {
     const root = s.group(
         "props",
@@ -182,6 +209,8 @@ export default function bake(): Object3D {
         buildJumpPad(),
         buildBoostRing(),
         buildSweeper(),
+        buildSmashWall(),
+        buildUpdraft(),
     );
     return root.mesh;
 }

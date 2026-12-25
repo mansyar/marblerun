@@ -26,12 +26,18 @@ let snapped = false;
 let orbitAngle = 2.15;
 let orbitTime = 0;
 let fov = 52;
+let fovKick = 0;
 let roll = 0;
 let shake = 0;
 
 /** Triggers a brief damped camera shake on impacts, boosts, and heavy landings. */
 export function addCameraShake(amount: number): void {
   shake = Math.min(0.45, Math.max(shake, amount));
+}
+
+/** Punches the chase FOV briefly on turbo rings, boost pads, and Lead smash walls. */
+export function addFovKick(degrees: number): void {
+  fovKick = Math.min(9.0, Math.max(fovKick, degrees));
 }
 
 export function setCameraMode(next: CameraMode, snap: boolean): void {
@@ -92,8 +98,10 @@ export function updateCamera(
     camPos.lerp(DES_POS, kp);
     camLook.lerp(DES_LOOK, kl);
     snapped = true;
-    const targetFov = finishView ? 52 : Math.min(61, 55 + sp * 0.42 + low * 1.5);
-    fov = MathUtils.damp(fov, targetFov, 4, dt);
+    const targetFov = finishView ? 52 : Math.min(68, 55 + sp * 0.42 + low * 1.5 + fovKick);
+    fov = MathUtils.damp(fov, targetFov, 4.5, dt);
+    fovKick *= Math.exp(-dt * 5.2);
+    if (fovKick < 0.05) fovKick = 0;
     roll = MathUtils.damp(roll, finishView ? 0 : -steer * 0.04 * (1 - low * 0.5), 6, dt);
   }
   gameCamera.position.copy(camPos);

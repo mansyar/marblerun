@@ -21,7 +21,7 @@ import { applyLandmarkMood } from "./landmarks";
 import { activateCourseWorld, ensureWorldLoaded, hideAllCourseWorlds, prefetchOtherWorlds } from "./world";
 import { createMarblePhysics, getMarbleMorph, getMarbleSkin, holdMarble, marbleBody, marbleCollider, marbleMesh, marblePosition, placeMarble, setMarbleMorph, setMarbleSkin, syncMarbleSun, syncMarbleVisual, tickMarbleScale } from "./marble";
 import { MORPH_PROFILES, MorphForm, nextMorphForm } from "./morph";
-import { addCameraShake, gameCamera, setCameraMode, snapCamera, updateCamera } from "./camera";
+import { addCameraShake, addFovKick, gameCamera, setCameraMode, snapCamera, updateCamera } from "./camera";
 import { calibrateTilt, drive, pollInput, setMirrorInput } from "./input";
 import { burst, setTrailStyle, updateParticles } from "./particles";
 import { haptics } from "./haptics";
@@ -77,6 +77,11 @@ let pendingSwarmToast = 0;
 let bumperCooldown: number[] = [];
 let sweeperCooldown: number[] = [];
 let ringUsed: boolean[] = [];
+let smashBroken: boolean[] = [];
+let smashWarnCooldown = 0;
+let shadowDist: number | null = null;
+const TMP_FWD = new Vector3();
+const TMP_RIGHT = new Vector3();
 const pausedPos = new Vector3();
 const pausedVel = new Vector3();
 const pausedAng = new Vector3();
@@ -129,6 +134,7 @@ function applyLoadedCourse(id: string): void {
   bumperCooldown = c.bumpers.map(() => 0);
   sweeperCooldown = c.sweepers.map(() => 0);
   ringUsed = c.boostRings.map(() => false);
+  smashBroken = c.smashWalls.map(() => false);
   best = readBest(c.id, activeMode);
   ghost.loadGhost(c.id, activeMode);
   applyModeEffects();
@@ -265,6 +271,8 @@ function beginCountdown(): void {
   bumperCooldown.fill(0);
   sweeperCooldown.fill(0);
   ringUsed.fill(false);
+  smashBroken.fill(false);
+  smashWarnCooldown = 0;
   boostFlash = 0;
   slowMoT = 0;
   jumpBuffer = 0;
@@ -365,7 +373,9 @@ function doRespawn(fell: boolean): void {
   jumpBuffer = 0;
   airTime = 0;
   ringUsed.fill(false);
+  smashBroken.fill(false);
   fx.resetBoostRings();
+  fx.resetSmashWalls();
   applyMorph("glass", true);
   if (fell) {
     game.falls += 1;
@@ -448,6 +458,12 @@ function fixedUpdate(dt: number): void {
 
   const wasGrounded = grounded;
   grounded = Boolean(hitDown || hitLeft || hitRight);
+  if (hitDown) {
+    shadowDist = hitDown.timeOfImpact;
+  } else {
+    const shHit = physicsWorld.castRay(RAY, 7.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, marbleCollider);
+    shadowDist = shHit ? shHit.timeOfImpact : null;
+  }
   if (grounded) {
     if (!wasGrounded && airTime > 0.16) landedImpact = Math.min(1, airTime / 0.5);
     airTime = 0;
@@ -554,7 +570,7 @@ function fixedUpdate(dt: number): void {
     if (dv > 0) body.applyImpulse({ x: sm.tx * dv * MARBLE_MASS, y: 0, z: sm.tz * dv * MARBLE_MASS }, true);
     const bv = body.linvel();
     body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
-    boostFlash = 0.55; sfx.boost(); haptics.boost(); addCameraShake(0.08); fx.boostFx();
+    boostFlash = 0.55; sfx.boost(); haptics.boost(); addCameraShake(0.08); addFovKick(3.5); fx.boostFx();
   }
   padLatch = onPad;
 
@@ -585,8 +601,84 @@ function fixedUpdate(dt: number): void {
       body.setLinvel({ x: cv.x + (sm.tx / flatLen) * dv, y: Math.max(cv.y, 1.8), z: cv.z + (sm.tz / flatLen) * dv }, true);
       const bv = body.linvel();
       body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
-      boostFlash = 0.65; sfx.ring(); haptics.ring(); addCameraShake(0.14); fx.triggerBoostRingFx(r); hud.toast("TURBO RING", "good");
+      boostFlash = 0.65; sfx.ring(); haptics.ring(); addCameraShake(0.14); addFovKick(5.5); fx.triggerBoostRingFx(r); hud.toast("TURBO RING", "good");
       unlockAchievement("ring_master");
+    }
+  }
+
+  // Updraft columns: strongly lift Bubble, gently float Glass, barely affect Lead.
+  const activeForm = getMarbleMorph();
+  const updraftMult = activeForm === "bubble" ? 1.08 : activeForm === "glass" ? 0.24 : 0.03;
+  for (let u = 0; u < c.updrafts.length; u += 1) {
+    const up = c.updrafts[u];
+    const dx = pos.x - up.x;
+    const dz = pos.z - up.z;
+    if (dx * dx + dz * dz < up.radius * up.radius && pos.y >= up.y - 0.5 && pos.y <= up.y + up.height) {
+      const fy = up.liftForce * updraftMult * MARBLE_MASS;
+      body.addForce({ x: 0, y: fy, z: 0 }, true);
+      if (activeForm === "bubble") {
+        const cv = body.linvel();
+        if (cv.y < 3.4) {
+          body.setLinvel({ x: cv.x, y: cv.y + 4.8 * dt, z: cv.z }, true);
+        }
+      }
+    }
+  }
+
+  // Crosswinds: push Bubble sideways, nudge Glass, Lead slices straight through.
+  const windMult = activeForm === "bubble" ? 1.55 : activeForm === "glass" ? 0.5 : 0.08;
+  for (let w = 0; w < c.crosswinds.length; w += 1) {
+    const cw = c.crosswinds[w];
+    if (progressS >= cw.s0 && progressS <= cw.s1) {
+      const f = cw.dir * cw.strength * windMult * MARBLE_MASS;
+      body.addForce({ x: RIGHT.x * f, y: 0, z: RIGHT.z * f }, true);
+    }
+  }
+
+  // Breakable crystal smash walls: Lead shatters right through, Glass/Bubble bounce back.
+  if (smashWarnCooldown > 0) smashWarnCooldown = Math.max(0, smashWarnCooldown - dt);
+  for (let i = 0; i < c.smashWalls.length; i += 1) {
+    if (smashBroken[i]) continue;
+    const wall = c.smashWalls[i];
+    flatForwardAt(c, wall.s, TMP_FWD);
+    flatRightAt(c, wall.s, TMP_RIGHT);
+    const dx = pos.x - wall.x;
+    const dy = pos.y - wall.y;
+    const dz = pos.z - wall.z;
+    const along = dx * TMP_FWD.x + dz * TMP_FWD.z;
+    const across = dx * TMP_RIGHT.x + dz * TMP_RIGHT.z;
+    if (Math.abs(along) < MARBLE_RADIUS + 0.09 && Math.abs(across) < wall.width * 0.5 + MARBLE_RADIUS * 0.6 && dy > -0.1 && dy < wall.height) {
+      if (activeForm === "lead" && respawnGrace <= 0) {
+        smashBroken[i] = true;
+        fx.triggerSmashWallFx(i);
+        sfx.smash();
+        haptics.hit();
+        addCameraShake(0.24);
+        addFovKick(5.2);
+        const cv = body.linvel();
+        const boost = Math.max(0, Math.min(2.0, 14.2 - Math.hypot(cv.x, cv.z)));
+        body.setLinvel({ x: cv.x + TMP_FWD.x * boost, y: cv.y, z: cv.z + TMP_FWD.z * boost }, true);
+        hud.toast("SMASHED!", "good");
+      } else {
+        const side = along >= 0 ? 1 : -1;
+        const push = MARBLE_RADIUS + 0.11 - Math.abs(along);
+        if (push > 0) {
+          body.setTranslation({ x: pos.x + TMP_FWD.x * side * push, y: pos.y, z: pos.z + TMP_FWD.z * side * push }, true);
+        }
+        const cv = body.linvel();
+        const vn = cv.x * TMP_FWD.x + cv.z * TMP_FWD.z;
+        if (vn * side < 0) {
+          const bounce = Math.max(3.6, -vn * side * 0.75);
+          body.setLinvel({ x: cv.x + TMP_FWD.x * (side * bounce - vn), y: Math.max(cv.y, 0.25), z: cv.z + TMP_FWD.z * (side * bounce - vn) }, true);
+        }
+        if (smashWarnCooldown <= 0) {
+          smashWarnCooldown = 1.0;
+          sfx.bonk();
+          haptics.hit();
+          addCameraShake(0.12);
+          hud.toast("SWITCH TO LEAD", "warn");
+        }
+      }
     }
   }
 
@@ -844,6 +936,11 @@ function frameUpdate(dt: number): void {
   fx.updateFeatures(dt);
   tickMarbleScale(dt);
   syncMarbleVisual();
+  if (game.phase === "running" || game.phase === "countdown") {
+    fx.updateContactShadow(marbleMesh.position.x, marbleMesh.position.y, marbleMesh.position.z, shadowDist, true);
+  } else {
+    fx.updateContactShadow(0, 0, 0, null, false);
+  }
   updateParticles(dt, marbleMesh.position, game.phase === "running" ? game.speed : 0, grounded);
   sfx.setRoll(game.phase === "running" ? game.speed : 0, grounded, lowBlend, game.phase === "running" && onIceNow);
   hud.syncHud();

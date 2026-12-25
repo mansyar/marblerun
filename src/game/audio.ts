@@ -96,6 +96,10 @@ let bumperClip: AudioBuffer | undefined = undefined;
 let springClip: AudioBuffer | undefined = undefined;
 let bonkClip: AudioBuffer | undefined = undefined;
 let ringClip: AudioBuffer | undefined = undefined;
+let smashClip: AudioBuffer | undefined = undefined;
+let morphGlassClip: AudioBuffer | undefined = undefined;
+let morphLeadClip: AudioBuffer | undefined = undefined;
+let morphBubbleClip: AudioBuffer | undefined = undefined;
 const starClips: AudioBuffer[] = [];
 const fanfareClips: AudioBuffer[] = [];
 const MEDAL_ORDER: MedalKind[] = ["platinum", "gold", "silver", "bronze", "none"];
@@ -336,6 +340,22 @@ async function buildAudio(): Promise<void> {
         note(t, 0.07, 1318.51, 0.32, 3, 0.22) +
         note(t, 0.12, 1567.98, 0.36, 0, 0.18),
     );
+    smashClip = makeBuffer(0.42, RATE, 1, (t: number) =>
+        sweep(t, 0, 0.14, 240, 52, 0.65, 0) +
+        noise(t, 0, 0.22, 0.52, 2) +
+        note(t, 0.01, 1420, 0.1, 3, 0.24) +
+        note(t, 0.04, 1960, 0.14, 0, 0.22) +
+        note(t, 0.08, 2480, 0.12, 0, 0.16),
+    );
+    morphGlassClip = makeBuffer(0.2, RATE, 1, (t: number) =>
+        note(t, 0, 987.77, 0.09, 3, 0.28) + note(t, 0.03, 1318.51, 0.11, 0, 0.22),
+    );
+    morphLeadClip = makeBuffer(0.24, RATE, 1, (t: number) =>
+        sweep(t, 0, 0.16, 210, 68, 0.52, 0) + note(t, 0.01, 320, 0.08, 2, 0.16),
+    );
+    morphBubbleClip = makeBuffer(0.24, RATE, 1, (t: number) =>
+        sweep(t, 0, 0.18, 340, 1180, 0.34, 0) + note(t, 0.04, 1480, 0.1, 0, 0.2),
+    );
     await task.wait(0.01);
     for (let i = 0; i < MEDAL_ORDER.length; i += 1) {
         const medal = MEDAL_ORDER[i] ?? "none";
@@ -436,6 +456,20 @@ export function bonk(): void {
 
 export function ring(): void {
     playClip(ringClip, 0.62);
+}
+
+export function smash(): void {
+    playClip(smashClip, 0.72, 0.95 + Math.random() * 0.1);
+}
+
+export function morph(form: "glass" | "lead" | "bubble"): void {
+    if (form === "lead") {
+        playClip(morphLeadClip, 0.56);
+    } else if (form === "bubble") {
+        playClip(morphBubbleClip, 0.56);
+    } else {
+        playClip(morphGlassClip, 0.56);
+    }
 }
 
 export function finish(medal: MedalKind): void {

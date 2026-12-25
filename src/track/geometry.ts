@@ -623,3 +623,79 @@ export function buildStormfrontGeometry(): { geo: TrackGeometry; marks: Record<s
 
     return { geo: b.build("stormfront"), marks: m };
 }
+
+export function buildWindworksGeometry(): { geo: TrackGeometry; marks: Record<string, number> } {
+    const b = new GeometryBuilder(16);
+    const m: Record<string, number> = {};
+    m.startS = 1.2;
+
+    // Launch into Updraft Canyon (Bubble floats straight through Turbo Ring 0 + Star 0).
+    b.straight(5.4, 0, "linear", COL_CREAM);
+    b.arc(-45, 6.0, -0.8, "smooth", COL_SUN);
+    m.boost1 = b.s + 0.3;
+    b.straight(4.2, -0.2, "linear", COL_CORAL);
+    b.straight(2.6, 0.65, "late", COL_SUN);
+    m.updraft0 = b.s + 2.1;
+    m.ring0 = b.s + 2.2;
+    m.star0 = b.s + 2.2;
+    b.gap(4.2, -0.25);
+
+    // Landing into full-width Smash Gate 1 (Lead shatters cleanly into Star 1).
+    m.smash0 = b.s + 3.0;
+    m.star1 = b.s + 4.4;
+    b.straight(7.0, -0.85, "early", COL_CREAM);
+    m.cp1 = b.s + 0.3;
+
+    // Crosswind Viaduct (Lead holds line effortlessly; Bubble drifts wide).
+    m.wind0s = b.s + 0.4;
+    m.bumper0 = b.s + 3.4;
+    b.straight(6.5, -0.5, "linear", COL_TEAL);
+    m.wind0e = b.s;
+    m.wind1s = b.s;
+    b.arc(36, 6.2, -0.5, "smooth", COL_SUN);
+    m.bumper1 = b.s + 2.8;
+    b.straight(6.4, -0.6, "linear", COL_TEAL);
+    m.wind1e = b.s;
+    m.cp2 = b.s + 0.3;
+
+    // Plunge-to-Soar Drop: dive heavy as Lead, swap to Bubble off the lip.
+    b.straight(8.5, -3.5, "smooth", COL_CORAL);
+    b.straight(2.6, 0.7, "late", COL_SUN);
+    m.updraft1 = b.s + 2.2;
+    m.ring1 = b.s + 2.2;
+    m.star2 = b.s + 2.2;
+    b.gap(4.4, -0.35);
+
+    b.straight(6.2, -0.85, "early", COL_CREAM);
+    m.cp3 = b.s + 0.3;
+
+    // Brass-and-sky Helix.
+    m.helixStart = b.s;
+    m.bumper2 = b.s + 10.5;
+    m.star3 = b.s + 14.5;
+    b.arc(360, 4.4, -3.3, "smooth", COL_SUN);
+    b.lowCeiling(m.helixStart - 0.6, b.s + 0.4);
+
+    m.cp4 = b.s + 0.4;
+    // Ice strip into full-width Smash Gate 2 & boost pad.
+    m.ice0s = b.s + 0.6;
+    m.sw0 = b.s + 2.4;
+    m.smash1 = b.s + 5.2;
+    b.straight(6.8, -0.65, "linear", COL_TEAL);
+    m.ice0e = b.s;
+    m.boost2 = b.s + 0.5;
+    b.straight(4.6, -0.3, "linear", COL_CORAL);
+
+    // Moving bridge in crosswind into the finish arch.
+    m.wind2s = b.s - 0.4;
+    m.plat0 = b.s + 2.0;
+    b.gap(4.0, -0.2);
+    m.wind2e = b.s + 2.2;
+    b.straight(5.4, -0.5, "early", COL_CREAM);
+    m.star4 = b.s - 2.0;
+
+    m.finishS = b.s + 5.6;
+    b.straight(12.5, -0.3, "linear", COL_CREAM);
+
+    return { geo: b.build("windworks"), marks: m };
+}

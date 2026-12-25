@@ -5,6 +5,7 @@ import * as s from "clay/modeling";
 import { MARBLE_FRICTION, MARBLE_MASS, MARBLE_RADIUS, MARBLE_RESTITUTION } from "../settings";
 import { currentCourse, sampleAt, trackPoint } from "../track/course";
 import { SUN_DIRECTION } from "../world/environment";
+import { getMorphProfile, MorphForm } from "./morph";
 import marbleVert from "./marble.vert.glsl";
 import marbleFrag from "./marble.frag.glsl";
 
@@ -70,6 +71,26 @@ export const MARBLE_SKINS: MarbleSkin[] = [
         stripe: 0xf5f8ff,
         accent: 0xffc83d,
     },
+    {
+        id: "solar",
+        name: "Solar Crown",
+        swatch: "linear-gradient(135deg, #59160a 0%, #ff9914 55%, #fff5b8 100%)",
+        deepA: 0x4f1208,
+        deepB: 0x9c2810,
+        swirl: 0xffb326,
+        stripe: 0xfff8d6,
+        accent: 0xffe45e,
+    },
+    {
+        id: "aurora",
+        name: "Aurora",
+        swatch: "linear-gradient(135deg, #0b3c5d 0%, #48ffc4 48%, #c084ff 100%)",
+        deepA: 0x09314f,
+        deepB: 0x2b1e6b,
+        swirl: 0x48ffc4,
+        stripe: 0xf2fbff,
+        accent: 0xc880ff,
+    },
 ];
 
 const SKIN_KEY = "skyrail.skin.v1";
@@ -112,6 +133,27 @@ const ballMat = new ShaderMaterial({
     fragmentShader: marbleFrag,
 });
 
+let activeMorph: MorphForm = "glass";
+let morphScalePop = 0;
+
+function applyMarbleAppearance(form: MorphForm): void {
+    const prof = getMorphProfile(form);
+    const colors = prof.colors;
+    if (colors !== undefined) {
+        ballMat.uniforms.uDeepA.value.setHex(colors.deepA);
+        ballMat.uniforms.uDeepB.value.setHex(colors.deepB);
+        ballMat.uniforms.uSwirl.value.setHex(colors.swirl);
+        ballMat.uniforms.uStripe.value.setHex(colors.stripe);
+        ballMat.uniforms.uAccent.value.setHex(colors.accent);
+    } else {
+        ballMat.uniforms.uDeepA.value.setHex(activeSkin.deepA);
+        ballMat.uniforms.uDeepB.value.setHex(activeSkin.deepB);
+        ballMat.uniforms.uSwirl.value.setHex(activeSkin.swirl);
+        ballMat.uniforms.uStripe.value.setHex(activeSkin.stripe);
+        ballMat.uniforms.uAccent.value.setHex(activeSkin.accent);
+    }
+}
+
 export function getMarbleSkin(): string {
     return activeSkin.id;
 }
@@ -119,12 +161,36 @@ export function getMarbleSkin(): string {
 export function setMarbleSkin(id: string): MarbleSkin {
     activeSkin = findSkin(id);
     storage.set<string>(SKIN_KEY, activeSkin.id);
-    ballMat.uniforms.uDeepA.value.setHex(activeSkin.deepA);
-    ballMat.uniforms.uDeepB.value.setHex(activeSkin.deepB);
-    ballMat.uniforms.uSwirl.value.setHex(activeSkin.swirl);
-    ballMat.uniforms.uStripe.value.setHex(activeSkin.stripe);
-    ballMat.uniforms.uAccent.value.setHex(activeSkin.accent);
+    applyMarbleAppearance(activeMorph);
     return activeSkin;
+}
+
+export function getMarbleMorph(): MorphForm {
+    return activeMorph;
+}
+
+export function setMarbleMorph(form: MorphForm): MorphForm {
+    if (activeMorph === form) {
+        return activeMorph;
+    }
+    activeMorph = form;
+    morphScalePop = 1.0;
+    applyMarbleAppearance(form);
+    const prof = getMorphProfile(form);
+    marbleBody.setGravityScale(prof.gravityScale, true);
+    marbleBody.setLinearDamping(prof.linearDamping);
+    return activeMorph;
+}
+
+export function tickMarbleScale(dt: number): void {
+    const base = activeMorph === "lead" ? 0.96 : activeMorph === "bubble" ? 1.08 : 1.0;
+    if (morphScalePop > 0) {
+        morphScalePop = Math.max(0, morphScalePop - dt * 5.2);
+        const k = Math.sin(morphScalePop * Math.PI);
+        ballPart.mesh.scale.setScalar(base + k * 0.16);
+    } else {
+        ballPart.mesh.scale.setScalar(base);
+    }
 }
 
 export const marbleRoot = new Group();

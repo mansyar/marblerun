@@ -1,6 +1,6 @@
 import type { MedalKind } from "../../src/game/state";
 
-export type MusicTheme = "day" | "twilight" | "frost" | "night" | "storm";
+export type MusicTheme = "day" | "twilight" | "frost" | "night" | "storm" | "wind";
 
 const TAU = Math.PI * 2;
 const STEP = 0.008;
@@ -157,6 +157,25 @@ function themeSpec(theme: MusicTheme): ThemeSpec {
         decay: 0.45,
         subGain: 0.16,
       };
+    case "wind":
+      return {
+        bar: 2.32,
+        chords: [
+          [164.81, 246.94, 329.63, 415.3],
+          [146.83, 220.0, 293.66, 369.99],
+          [130.81, 196.0, 261.63, 329.63],
+          [146.83, 220.0, 293.66, 369.99],
+        ],
+        melody: [
+          [0.0, 987.77, 0.095], [0.58, 1174.66, 0.09], [1.16, 1318.51, 0.1], [1.74, 1174.66, 0.08],
+          [2.32, 880.0, 0.09], [2.9, 1108.73, 0.085], [3.48, 1318.51, 0.095],
+          [4.64, 783.99, 0.095], [5.22, 987.77, 0.09], [5.8, 1174.66, 0.1], [6.38, 1318.51, 0.09],
+          [6.96, 1108.73, 0.09], [7.54, 987.77, 0.085], [8.12, 880.0, 0.08],
+        ],
+        harm2: 0.2,
+        decay: 0.48,
+        subGain: 0.1,
+      };
     default:
       return {
         bar: 2.56,
@@ -232,6 +251,7 @@ export function themeForCourse(courseId: string): MusicTheme {
     case "frostpeak": return "frost";
     case "lantern": return "night";
     case "stormfront": return "storm";
+    case "windworks": return "wind";
     default: return "day";
   }
 }
@@ -284,6 +304,7 @@ export function unlockAudio(): void {
     clips.set("morph_glass", makeBuf(ctx, 0.2, r, (t) => note(t, 0, 987.77, 0.09, 3, 0.28) + note(t, 0.03, 1318.51, 0.11, 0, 0.22)));
     clips.set("morph_lead", makeBuf(ctx, 0.24, r, (t) => sweep(t, 0, 0.16, 210, 68, 0.52, 0) + note(t, 0.01, 320, 0.08, 2, 0.16)));
     clips.set("morph_bubble", makeBuf(ctx, 0.24, r, (t) => sweep(t, 0, 0.18, 340, 1180, 0.34, 0) + note(t, 0.04, 1480, 0.1, 0, 0.2)));
+    clips.set("smash", makeBuf(ctx, 0.42, r, (t) => sweep(t, 0, 0.14, 240, 52, 0.65, 0) + noise(t, 0, 0.22, 0.52, 2) + note(t, 0.01, 1420, 0.1, 3, 0.24) + note(t, 0.04, 1960, 0.14, 0, 0.22) + note(t, 0.08, 2480, 0.12, 0, 0.16)));
     clips.set("achievement", makeBuf(ctx, 0.9, r, (t) => note(t, 0, 783.99, 0.24, 3, 0.26) + note(t, 0.08, 987.77, 0.24, 3, 0.26) + note(t, 0.16, 1174.66, 0.28, 3, 0.28) + note(t, 0.26, 1567.98, 0.45, 0, 0.24)));
 
     const ladder = [0, 2, 4, 7, 9];
@@ -422,6 +443,7 @@ export const bumper = () => play("bumper", 0.58, 0.94 + Math.random() * 0.12);
 export const spring = () => play("spring", 0.54, 0.96 + Math.random() * 0.08);
 export const bonk = () => play("bonk", 0.56, 0.92 + Math.random() * 0.14);
 export const ring = () => play("ring", 0.6);
+export const smash = () => play("smash", 0.72, 0.95 + Math.random() * 0.1);
 export const morph = (form: "glass" | "lead" | "bubble") => play(`morph_${form}`, 0.56);
 export const achievement = () => play("achievement", 0.62);
 export const finish = (m: MedalKind) => play(`fanfare_${m}`, 0.65);

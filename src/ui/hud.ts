@@ -2,6 +2,7 @@ import "./hud.css";
 import { game, MedalKind } from "../game/state";
 import { COURSES, currentCourse } from "../track/course";
 import { getMarbleSkin, MARBLE_SKINS } from "../game/marble";
+import { getMorphProfile, MorphForm } from "../game/morph";
 
 export const hudActions: {
     onStart: () => void;
@@ -71,6 +72,7 @@ root.innerHTML = `
         <div class="hud-speed-row"><span class="hud-speed-value" id="hud-speed-value">0.0</span><span class="hud-speed-unit">M/S</span></div>
         <div class="hud-speed-track"><div class="hud-speed-fill" id="hud-speed-fill"></div></div>
     </div>
+    <div class="hud-morph" id="hud-morph"><span class="morph-orb" id="morph-orb"></span><span class="morph-label" id="morph-label">GLASS</span></div>
     <div class="hud-toast" id="hud-toast"></div>
     <div class="hud-countdown" id="hud-countdown"></div>
     <div class="hud-veil" id="hud-veil"></div>
@@ -113,6 +115,8 @@ const bestEl = byId("hud-best-value");
 const speedEl = byId("hud-speed");
 const speedValueEl = byId("hud-speed-value");
 const speedFillEl = byId("hud-speed-fill");
+const morphOrbEl = byId("morph-orb");
+const morphLabelEl = byId("morph-label");
 const progressFillEl = byId("hud-progress-fill");
 const toastEl = byId("hud-toast");
 const countdownEl = byId("hud-countdown");
@@ -426,4 +430,11 @@ export function syncHud(dt: number): void {
     }
 }
 
+export function refreshMorphBadge(form: MorphForm): void {
+    const prof = getMorphProfile(form);
+    morphOrbEl.style.background = prof.swatch;
+    morphLabelEl.textContent = prof.label;
+}
+
+refreshMorphBadge("glass");
 showTitle();

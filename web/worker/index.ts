@@ -26,6 +26,7 @@ const VALID_COURSES = new Set([
   "frostpeak",
   "lantern",
   "stormfront",
+  "windworks",
   "endless",
 ]);
 const VALID_MODES = new Set(["classic", "stars", "mirror", "endless"]);

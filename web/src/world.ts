@@ -100,6 +100,7 @@ const WORLD_URLS: Record<string, string> = {
   frostpeak: versionedGlbUrl("frostpeak.glb"),
   lantern: versionedGlbUrl("lantern.glb"),
   stormfront: versionedGlbUrl("stormfront.glb"),
+  windworks: versionedGlbUrl("windworks.glb"),
 };
 
 function loadWorld(id: string): Promise<LoadedWorld> {

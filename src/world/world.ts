@@ -26,6 +26,8 @@ function loadGltfScene(id: string): Object3D {
             return assets.gltf("assets/models/lantern.glb").scene;
         case "stormfront":
             return assets.gltf("assets/models/stormfront.glb").scene;
+        case "windworks":
+            return assets.gltf("assets/models/windworks.glb").scene;
         default:
             return assets.gltf("assets/models/world.glb").scene;
     }

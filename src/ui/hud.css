@@ -160,6 +160,39 @@
     background: linear-gradient(90deg, #7fe6ff, #ffffff);
 }
 
+.hud-morph {
+    position: absolute;
+    left: var(--edge-inset);
+    bottom: var(--edge-inset);
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.48rem;
+    transition: opacity 0.35s ease;
+}
+
+.morph-orb {
+    width: 1.05rem;
+    height: 1.05rem;
+    border-radius: 50%;
+    border: 0.12rem solid rgba(255, 255, 255, 0.9);
+    box-shadow: 0 0 0.55rem rgba(255, 255, 255, 0.45);
+}
+
+.morph-label {
+    font-family: "Roboto Mono", monospace;
+    font-size: 0.95rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: #ffffff;
+    text-shadow: 0 0.1rem 0.45rem rgba(6, 30, 70, 0.65);
+}
+
+#hud.phase-title .hud-morph,
+#hud.phase-finished .hud-morph {
+    opacity: 0;
+}
+
 .hud-speed.boost .hud-speed-value {
     color: #8df3ff;
     text-shadow: 0 0 0.8rem rgba(80, 230, 255, 0.9), 0 0.1rem 0.45rem rgba(6, 30, 70, 0.6);

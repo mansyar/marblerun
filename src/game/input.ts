@@ -9,6 +9,8 @@ export type DriveInput = {
     confirmPressed: boolean;
     pausePressed: boolean;
     mutePressed: boolean;
+    morphPressed: boolean;
+    morphTarget: "glass" | "lead" | "bubble" | undefined;
 };
 
 export const drive: DriveInput = {
@@ -20,6 +22,8 @@ export const drive: DriveInput = {
     confirmPressed: false,
     pausePressed: false,
     mutePressed: false,
+    morphPressed: false,
+    morphTarget: undefined,
 };
 
 function clamp(value: number, lo: number, hi: number): number {
@@ -58,6 +62,18 @@ export function pollInput(): void {
     if (input.keyboard.justPressed("KeyM")) {
         drive.mutePressed = true;
     }
+    if (input.keyboard.justPressed("KeyQ") || input.keyboard.justPressed("ShiftLeft") || input.keyboard.justPressed("ShiftRight")) {
+        drive.morphPressed = true;
+    }
+    if (input.keyboard.justPressed("Digit1")) {
+        drive.morphTarget = "glass";
+    }
+    if (input.keyboard.justPressed("Digit2")) {
+        drive.morphTarget = "lead";
+    }
+    if (input.keyboard.justPressed("Digit3")) {
+        drive.morphTarget = "bubble";
+    }
 
     const pad = input.gamepads.length > 0 ? input.gamepads[0] : undefined;
     if (pad !== undefined) {
@@ -85,6 +101,11 @@ export function pollInput(): void {
         const start = pad.buttons[9];
         if (start !== undefined && start.justPressed) {
             drive.confirmPressed = true;
+        }
+        const lb = pad.buttons[4];
+        const rb = pad.buttons[5];
+        if ((lb !== undefined && lb.justPressed) || (rb !== undefined && rb.justPressed)) {
+            drive.morphPressed = true;
         }
     }
     drive.forward = clamp(forward, -1, 1);

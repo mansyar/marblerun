@@ -5,6 +5,7 @@ import {
     buildSkyrailGeometry,
     buildStormfrontGeometry,
     buildSunspireGeometry,
+    buildWindworksGeometry,
     CenterSample,
     COL_CORAL,
     COL_CREAM,
@@ -124,6 +125,37 @@ export type MovingPlatformDef = {
     z: number;
 };
 
+export type UpdraftDef = {
+    index: number;
+    s: number;
+    lateral: number;
+    radius: number;
+    height: number;
+    liftForce: number;
+    x: number;
+    y: number;
+    z: number;
+};
+
+export type SmashWallDef = {
+    index: number;
+    s: number;
+    lateral: number;
+    width: number;
+    height: number;
+    x: number;
+    y: number;
+    z: number;
+};
+
+export type CrosswindDef = {
+    index: number;
+    s0: number;
+    s1: number;
+    dir: 1 | -1;
+    strength: number;
+};
+
 export type CourseWeather = "none" | "rain" | "lanterns";
 
 export type MedalTimes = {
@@ -171,6 +203,9 @@ export type Course = {
     boostRings: BoostRingDef[];
     iceZones: IceZoneDef[];
     platforms: MovingPlatformDef[];
+    updrafts: UpdraftDef[];
+    smashWalls: SmashWallDef[];
+    crosswinds: CrosswindDef[];
     weather: CourseWeather;
     gaps: GapDef[];
     /** Spans with a low ceiling (the spiral) where the camera ducks down. */
@@ -292,6 +327,25 @@ const MOOD_STORM: CourseMood = {
     titleAccent: "rgba(46, 138, 178, 0.95)",
 };
 
+const MOOD_WINDWORKS: CourseMood = {
+    zenith: 0x0e4f73,
+    horizon: 0xf4c890,
+    nadir: 0xffe2ba,
+    fog: 0xedc89c,
+    sunColor: [1.0, 0.88, 0.62],
+    sunDir: [-0.48, 0.5, 0.52],
+    cloudLit: 0xfff8ea,
+    cloudShade: 0xaabfd9,
+    cloudDeep: 0x6c8eb8,
+    sunLightColor: 0xffe8c2,
+    sunLightIntensity: 3.0,
+    hemiSky: 0xe6f4ff,
+    hemiGround: 0x9c7b5c,
+    landmarkColor: 0xf2e4cc,
+    landmarkAccent: 0x38d8c8,
+    titleAccent: "rgba(212, 118, 36, 0.95)",
+};
+
 type RawFeatureSpec = {
     title: string;
     subtitle: string;
@@ -308,6 +362,9 @@ type RawFeatureSpec = {
     boostRings?: Array<{ s: number; lift: number; radius?: number }>;
     iceZones?: IceZoneDef[];
     platforms?: Array<{ s: number; len: number; width: number; amp: number; speed: number; phase?: number; axis: "lateral" | "vertical" }>;
+    updrafts?: Array<{ s: number; lateral?: number; radius?: number; height?: number; liftForce?: number }>;
+    smashWalls?: Array<{ s: number; lateral?: number; width?: number; height?: number }>;
+    crosswinds?: Array<{ s0: number; s1: number; dir: 1 | -1; strength?: number }>;
     weather?: CourseWeather;
 };
 
@@ -331,6 +388,9 @@ function composeCourse(geo: TrackGeometry, spec: RawFeatureSpec): Course {
         boostRings: [],
         iceZones: spec.iceZones ?? [],
         platforms: [],
+        updrafts: [],
+        smashWalls: [],
+        crosswinds: [],
         weather: spec.weather ?? "none",
         gaps: geo.gaps,
         lowCeiling: geo.lowCeiling,
@@ -385,6 +445,50 @@ function composeCourse(geo: TrackGeometry, spec: RawFeatureSpec): Course {
             z: p.z,
         });
     }
+    const updrafts = spec.updrafts ?? [];
+    for (let i = 0; i < updrafts.length; i += 1) {
+        const up = updrafts[i]!;
+        const lat = up.lateral ?? 0;
+        const p = trackPoint(course, up.s, lat, -0.35);
+        course.updrafts.push({
+            index: i,
+            s: up.s,
+            lateral: lat,
+            radius: up.radius ?? 1.55,
+            height: up.height ?? 3.9,
+            liftForce: up.liftForce ?? 25.5,
+            x: p.x,
+            y: p.y,
+            z: p.z,
+        });
+    }
+    const smashWalls = spec.smashWalls ?? [];
+    for (let i = 0; i < smashWalls.length; i += 1) {
+        const sw = smashWalls[i]!;
+        const lat = sw.lateral ?? 0;
+        const p = trackPoint(course, sw.s, lat, 0);
+        course.smashWalls.push({
+            index: i,
+            s: sw.s,
+            lateral: lat,
+            width: sw.width ?? 1.48,
+            height: sw.height ?? 1.15,
+            x: p.x,
+            y: p.y,
+            z: p.z,
+        });
+    }
+    const crosswinds = spec.crosswinds ?? [];
+    for (let i = 0; i < crosswinds.length; i += 1) {
+        const cw = crosswinds[i]!;
+        course.crosswinds.push({
+            index: i,
+            s0: cw.s0,
+            s1: cw.s1,
+            dir: cw.dir,
+            strength: cw.strength ?? 8.5,
+        });
+    }
     return course;
 }
 
@@ -423,6 +527,8 @@ export function createSkyrail(): Course {
         ],
         boostRings: [{ s: m.star1!, lift: 1.55, radius: 1.0 }],
         iceZones: [{ s0: m.sw0! + 4.5, s1: m.sw0! + 10.0 }],
+        updrafts: [{ s: m.star1!, radius: 1.55, height: 3.9, liftForce: 23.0 }],
+        smashWalls: [{ s: m.cp4! + 3.0, lateral: 0.36, width: 0.68, height: 1.05 }],
     });
 }
 
@@ -460,6 +566,8 @@ export function createSunspire(): Course {
         ],
         boostRings: [{ s: m.star1!, lift: 1.25, radius: 1.0 }],
         iceZones: [{ s0: m.boost2! - 4.0, s1: m.boost2! + 0.2 }],
+        updrafts: [{ s: m.jp0! + 3.8, radius: 1.55, height: 3.7, liftForce: 22.0 }],
+        crosswinds: [{ s0: m.cp4! + 0.8, s1: m.boost2! + 0.4, dir: -1, strength: 7.0 }],
     });
 }
 
@@ -498,6 +606,8 @@ export function createCloudbreak(): Course {
         ],
         boostRings: [{ s: m.star0!, lift: 1.45, radius: 1.0 }],
         iceZones: [{ s0: m.boost1! - 4.5, s1: m.boost1! + 0.2 }],
+        updrafts: [{ s: m.star0!, radius: 1.55, height: 3.9, liftForce: 23.0 }],
+        crosswinds: [{ s0: m.sw1! - 0.6, s1: m.sw2! + 1.8, dir: 1, strength: 7.5 }],
     });
 }
 
@@ -543,6 +653,8 @@ export function createFrostpeak(): Course {
             { s0: m.ice0s!, s1: m.ice0e! },
             { s0: m.ice1s!, s1: m.ice1e! },
         ],
+        crosswinds: [{ s0: m.ice0s!, s1: m.ice0e!, dir: 1, strength: 7.5 }],
+        smashWalls: [{ s: m.ice1s! + 5.2, lateral: -0.34, width: 0.68, height: 1.05 }],
     });
 }
 
@@ -580,6 +692,8 @@ export function createLantern(): Course {
         boostRings: [{ s: m.ring0!, lift: 1.4, radius: 1.05 }],
         iceZones: [{ s0: m.ice0s!, s1: m.ice0e! }],
         platforms: [{ s: m.plat0!, len: 3.6, width: 1.9, amp: 0.85, speed: 1.25, phase: 0.0, axis: "lateral" }],
+        updrafts: [{ s: m.ring0!, radius: 1.6, height: 3.9, liftForce: 23.0 }],
+        crosswinds: [{ s0: m.plat0! - 1.8, s1: m.plat0! + 2.4, dir: -1, strength: 6.5 }],
     });
 }
 
@@ -624,6 +738,58 @@ export function createStormfront(): Course {
             { s0: m.ice1s!, s1: m.ice1e! },
         ],
         platforms: [{ s: m.plat0!, len: 3.9, width: 1.95, amp: 0.42, speed: 1.4, phase: 0.0, axis: "vertical" }],
+        updrafts: [{ s: m.ring1!, radius: 1.55, height: 3.8, liftForce: 23.5 }],
+        crosswinds: [{ s0: m.ice1s!, s1: m.ice1e!, dir: 1, strength: 8.5 }],
+    });
+}
+
+export function createWindworks(): Course {
+    const { geo, marks: m } = buildWindworksGeometry();
+    return composeCourse(geo, {
+        title: "Windworks",
+        subtitle: "Morph showcase: updrafts, smash gates & crosswinds",
+        mood: MOOD_WINDWORKS,
+        startS: m.startS!,
+        finishS: m.finishS!,
+        medal: { platinum: 19.5, gold: 22.5, silver: 32.0, bronze: 48.0 },
+        checkpoints: [m.cp1!, m.cp2!, m.cp3!, m.cp4!],
+        stars: [
+            { s: m.star0!, lateral: 0.0, lift: 2.05 },
+            { s: m.star1!, lateral: 0.0, lift: 0.72 },
+            { s: m.star2!, lateral: 0.0, lift: 1.75 },
+            { s: m.star3!, lateral: 0.0, lift: 0.75 },
+            { s: m.star4!, lateral: 0.0, lift: 0.82 },
+        ],
+        boosts: [
+            { s0: m.boost1!, s1: m.boost1! + 3.4 },
+            { s0: m.boost2!, s1: m.boost2! + 3.2 },
+        ],
+        bumpers: [
+            { s: m.bumper0!, lateral: -0.33, radius: 0.16 },
+            { s: m.bumper1!, lateral: 0.33, radius: 0.16 },
+            { s: m.bumper2!, lateral: -0.33, radius: 0.16 },
+        ],
+        jumpPads: [],
+        sweepers: [{ s: m.sw0!, speed: 2.25, phase: 0.0, maxAngleDeg: 22 }],
+        boostRings: [
+            { s: m.ring0!, lift: 1.9, radius: 1.15 },
+            { s: m.ring1!, lift: 1.6, radius: 1.15 },
+        ],
+        iceZones: [{ s0: m.ice0s!, s1: m.ice0e! }],
+        platforms: [{ s: m.plat0!, len: 3.7, width: 1.92, amp: 0.85, speed: 1.25, phase: 0.0, axis: "lateral" }],
+        updrafts: [
+            { s: m.updraft0!, radius: 1.85, height: 4.5, liftForce: 26.5 },
+            { s: m.updraft1!, radius: 1.85, height: 4.4, liftForce: 28.0 },
+        ],
+        smashWalls: [
+            { s: m.smash0!, lateral: 0, width: 1.48, height: 1.2 },
+            { s: m.smash1!, lateral: 0, width: 1.48, height: 1.2 },
+        ],
+        crosswinds: [
+            { s0: m.wind0s!, s1: m.wind0e!, dir: 1, strength: 9.0 },
+            { s0: m.wind1s!, s1: m.wind1e!, dir: -1, strength: 9.0 },
+            { s0: m.wind2s!, s1: m.wind2e!, dir: 1, strength: 7.5 },
+        ],
     });
 }
 
@@ -633,8 +799,9 @@ export const cloudbreak: Course = createCloudbreak();
 export const frostpeak: Course = createFrostpeak();
 export const lantern: Course = createLantern();
 export const stormfront: Course = createStormfront();
+export const windworks: Course = createWindworks();
 
-export const COURSES: Course[] = [skyrail, sunspire, cloudbreak, frostpeak, lantern, stormfront];
+export const COURSES: Course[] = [skyrail, sunspire, cloudbreak, frostpeak, lantern, stormfront, windworks];
 
 let activeCourse: Course = skyrail;
 

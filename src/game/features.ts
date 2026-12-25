@@ -4,17 +4,20 @@ import {
     Group,
     Material,
     Mesh,
+    MeshBasicMaterial,
     MeshPhysicalMaterial,
     MeshStandardMaterial,
     Object3D,
     PlaneGeometry,
     Quaternion,
+    ShaderMaterial,
     Texture,
     Vector2,
     Vector3,
 } from "three";
 import { ColorSequence, NormalId, NumberRange, NumberSequence, ParticleEmitter, ParticleOrientation, assets, scene } from "clay";
 import { ColliderDesc, RigidBody, RigidBodyDesc, world } from "clay/physics";
+import { MARBLE_RADIUS } from "../settings";
 import { currentCourse, sampleAt, trackPoint } from "../track/course";
 import { marbleRoot } from "./marble";
 
@@ -35,6 +38,61 @@ const iceStripMat = new MeshPhysicalMaterial({ color: 0xbaf6ff, roughness: 0.08,
 const iceTileGeo = new PlaneGeometry(0.62, 1.36);
 const platDeckMat = new MeshStandardMaterial({ color: 0x3b4d66, roughness: 0.32, metalness: 0.38, emissive: 0x162436, emissiveIntensity: 0.35 });
 const platRailMat = new MeshStandardMaterial({ color: 0x7ef2ff, roughness: 0.22, metalness: 0.1, emissive: 0x38d8ff, emissiveIntensity: 1.25 });
+const crystalMat = new MeshPhysicalMaterial({ color: 0xb8f3ff, roughness: 0.08, metalness: 0.1, emissive: 0x38c9e0, emissiveIntensity: 0.65, transparent: true, opacity: 0.72, depthWrite: false });
+const updraftMat = new MeshBasicMaterial({ color: 0x9ef8ff, transparent: true, opacity: 0.42, depthWrite: false });
+const windStreakMat = new MeshBasicMaterial({ color: 0xdffbff, transparent: true, opacity: 0.36, depthWrite: false });
+const windStreakGeo = new BoxGeometry(0.055, 0.045, 0.62);
+
+// Soft radial contact shadow hugging the nearest track surface beneath the marble.
+const shadowMat = new ShaderMaterial({
+    uniforms: {
+        uOpacity: { value: 0.5 },
+    },
+    vertexShader: `
+        varying vec2 vUv;
+        void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+    `,
+    fragmentShader: `
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+            float d = length(vUv - vec2(0.5));
+            float a = smoothstep(0.5, 0.04, d) * uOpacity;
+            if (a < 0.01) discard;
+            gl_FragColor = vec4(0.03, 0.08, 0.2, a);
+        }
+    `,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+});
+const shadowMesh = new Mesh(new PlaneGeometry(MARBLE_RADIUS * 2.9, MARBLE_RADIUS * 2.9), shadowMat);
+shadowMesh.rotation.x = -Math.PI / 2;
+shadowMesh.name = "marbleContactShadow";
+shadowMesh.visible = false;
+scene.add(shadowMesh);
+
+export function updateContactShadow(x: number, y: number, z: number, hitDist: number | undefined, visible: boolean): void {
+    if (!visible || hitDist === undefined || hitDist < 0) {
+        shadowMesh.visible = false;
+        return;
+    }
+    const h = Math.max(0, hitDist - MARBLE_RADIUS);
+    const fade = Math.max(0, 1 - h / 5.5);
+    if (fade <= 0.02) {
+        shadowMesh.visible = false;
+        return;
+    }
+    shadowMesh.visible = true;
+    shadowMesh.position.set(x, y - hitDist + 0.016, z);
+    const scale = 1.0 + h * 0.16;
+    shadowMesh.scale.set(scale, scale, 1);
+    shadowMat.uniforms.uOpacity.value = 0.54 * fade;
+}
 
 // ---------------------------------------------------------------------------
 // Baked props (star, chevron, gates)
@@ -85,8 +143,23 @@ function baseMaterialFor(name: string): Material | undefined {
     if (name.startsWith("finBase") || name.startsWith("jpRing")) {
         return tealMat;
     }
-    if (name.startsWith("finBeam") || name.startsWith("bmBase") || name.startsWith("jpBase") || name.startsWith("swHub") || name.startsWith("swRod")) {
+    if (
+        name.startsWith("finBeam") ||
+        name.startsWith("bmBase") ||
+        name.startsWith("jpBase") ||
+        name.startsWith("swHub") ||
+        name.startsWith("swRod") ||
+        name.startsWith("smBase") ||
+        name.startsWith("smCap") ||
+        name.startsWith("smPost")
+    ) {
         return brassMat;
+    }
+    if (name.startsWith("smPane")) {
+        return crystalMat;
+    }
+    if (name.startsWith("upRing")) {
+        return updraftMat;
     }
     if (name.startsWith("jpDisc")) {
         return springMat;
@@ -115,7 +188,7 @@ function dressClone(node: Object3D, lampMat?: MeshStandardMaterial): void {
             return;
         }
         o.material = mat;
-        const glow = mat === goldMat || mat === chevronMat || mat === tealMat || mat === lampMat;
+        const glow = mat === goldMat || mat === chevronMat || mat === tealMat || mat === lampMat || mat === crystalMat || mat === updraftMat;
         o.castShadow = !glow;
         o.receiveShadow = !glow;
     });
@@ -164,6 +237,8 @@ const bumperTemplate = findNode("bumper");
 const jumpPadTemplate = findNode("jumpPad");
 const boostRingTemplate = findNode("boostRing");
 const sweeperTemplate = findNode("sweeper");
+const smashWallTemplate = findNode("smashWall");
+const updraftTemplate = findNode("updraft");
 
 const starVisuals: StarVisual[] = [];
 const chevrons: Group[] = [];
@@ -172,6 +247,12 @@ const bumperVisuals: BumperVisual[] = [];
 const jumpPadVisuals: JumpPadVisual[] = [];
 const boostRingVisuals: BoostRingVisual[] = [];
 const sweeperVisuals: SweeperVisual[] = [];
+type SmashWallVisual = { root: Group; broken: boolean };
+type UpdraftVisual = { rings: Object3D[]; height: number; phase: number };
+type WindRibbonVisual = { mesh: Mesh; s: number; dir: 1 | -1; phase: number; speed: number };
+const smashWallVisuals: SmashWallVisual[] = [];
+const updraftVisuals: UpdraftVisual[] = [];
+const windRibbonVisuals: WindRibbonVisual[] = [];
 type PlatformVisual = {
     root: Group;
     body: RigidBody;
@@ -204,6 +285,9 @@ export function rebuildCourseFeatures(): void {
     jumpPadVisuals.length = 0;
     boostRingVisuals.length = 0;
     sweeperVisuals.length = 0;
+    smashWallVisuals.length = 0;
+    updraftVisuals.length = 0;
+    windRibbonVisuals.length = 0;
 
     const c = currentCourse();
 
@@ -332,6 +416,49 @@ export function rebuildCourseFeatures(): void {
             angVel: 0,
             flash: 0,
         });
+    }
+
+    for (const wall of c.smashWalls) {
+        const root = new Group();
+        root.name = `smashWall_${wall.index}`;
+        const body = smashWallTemplate.clone(true);
+        dressClone(body);
+        root.add(body);
+        placeOnTrack(root, wall.s, wall.lateral, 0);
+        root.scale.set(1, wall.height / 1.15, wall.width);
+        coursePropsRoot.add(root);
+        smashWallVisuals.push({ root, broken: false });
+    }
+
+    for (const up of c.updrafts) {
+        const root = new Group();
+        root.name = `updraft_${up.index}`;
+        const col = updraftTemplate.clone(true);
+        dressClone(col);
+        const rings: Object3D[] = [];
+        for (let k = 0; k < 3; k += 1) {
+            const r = col.getObjectByName(`upRing${k}`);
+            if (r !== undefined) {
+                rings.push(r);
+            }
+        }
+        root.add(col);
+        placeOnTrack(root, up.s, up.lateral, -0.35);
+        root.scale.set(up.radius * 0.92, 1, up.radius * 0.92);
+        coursePropsRoot.add(root);
+        updraftVisuals.push({ rings, height: up.height, phase: up.index * 1.1 });
+    }
+
+    for (const cw of c.crosswinds) {
+        const span = Math.max(1, cw.s1 - cw.s0);
+        const count = Math.max(3, Math.min(10, Math.round(span * 0.7)));
+        for (let k = 0; k < count; k += 1) {
+            const s = cw.s0 + ((k + 0.5) / count) * span;
+            const mesh = new Mesh(windStreakGeo, windStreakMat);
+            placeOnTrack(mesh, s, 0, 0.35 + (k % 3) * 0.24);
+            coursePropsRoot.add(mesh);
+            windRibbonVisuals.push({ mesh, s, dir: cw.dir, phase: k * 0.63 + cw.index * 1.7, speed: 1.45 + (k % 3) * 0.22 });
+        }
     }
 
     for (const pl of c.platforms) {
@@ -644,6 +771,29 @@ export function resetBoostRings(): void {
     }
 }
 
+export function triggerSmashWallFx(index: number): void {
+    const v = smashWallVisuals[index];
+    const wall = currentCourse().smashWalls[index];
+    if (v === undefined || wall === undefined) {
+        return;
+    }
+    v.broken = true;
+    v.root.visible = false;
+    burstAt(boostBurst, wall.x, wall.y + 0.55, wall.z, 28);
+    burstAt(starBurst, wall.x, wall.y + 0.45, wall.z, 12);
+}
+
+export function resetSmashWalls(): void {
+    for (const w of smashWallVisuals) {
+        w.broken = false;
+        w.root.visible = true;
+    }
+}
+
+export function morphBurstFx(x: number, y: number, z: number): void {
+    burstAt(puffBurst, x, y, z, 14);
+}
+
 export function hitSweeperFx(x: number, y: number, z: number): void {
     burstAt(bumperBurst, x, y, z, 12);
 }
@@ -722,6 +872,10 @@ export function resetFeatures(): void {
     for (const sw of sweeperVisuals) {
         sw.flash = 0;
     }
+    for (const w of smashWallVisuals) {
+        w.broken = false;
+        w.root.visible = true;
+    }
 }
 
 let spinTime = 0;
@@ -795,5 +949,27 @@ export function updateFeatures(dt: number, speed: number, grounded: boolean): vo
             cp.lanternMat.emissive.set(0xffb020);
             cp.lanternMat.emissiveIntensity = pulse;
         }
+    }
+    for (const up of updraftVisuals) {
+        for (let k = 0; k < up.rings.length; k += 1) {
+            const r = up.rings[k]!;
+            const cyc = (spinTime * 0.85 + up.phase + k / up.rings.length) % 1;
+            r.position.y = cyc * up.height;
+            const sc = 0.72 + Math.sin(cyc * Math.PI) * 0.34;
+            r.scale.set(sc, 1, sc);
+        }
+    }
+    const c = currentCourse();
+    for (const wr of windRibbonVisuals) {
+        const cyc = (spinTime * wr.speed + wr.phase) % 1;
+        const lat = (cyc * 2 - 1) * 1.35 * wr.dir;
+        const sm = sampleAt(c, wr.s);
+        const fl = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+        const rx = -sm.tz / fl;
+        const rz = sm.tx / fl;
+        const baseY = sm.y + 0.45 + Math.sin(spinTime * 2.2 + wr.phase) * 0.14;
+        wr.mesh.position.set(sm.x + rx * lat, baseY, sm.z + rz * lat);
+        const pulse = Math.sin(cyc * Math.PI);
+        wr.mesh.scale.set(1, 1, 0.5 + pulse * 0.9);
     }
 }
