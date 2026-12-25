@@ -1,0 +1,91 @@
+import { MathUtils, PerspectiveCamera, Vector3 } from "three";
+import { currentCourse, flatForwardAt, flatRightAt, sampleAt } from "../../src/track/course";
+import { scene } from "./environment";
+
+export type CameraMode = "title" | "chase" | "finish";
+
+export const gameCamera = new PerspectiveCamera(56, window.innerWidth / Math.max(1, window.innerHeight), 0.08, 1500);
+gameCamera.name = "gameCamera";
+scene.add(gameCamera);
+
+export function resizeCamera(width: number, height: number): void {
+  gameCamera.aspect = width / Math.max(1, height);
+  gameCamera.updateProjectionMatrix();
+}
+
+const FWD = new Vector3();
+const RIGHT = new Vector3();
+const DES_POS = new Vector3();
+const DES_LOOK = new Vector3();
+const camPos = new Vector3();
+const camLook = new Vector3();
+const orbitCenter = new Vector3();
+
+let mode: CameraMode = "title";
+let snapped = false;
+let orbitAngle = 2.15;
+let orbitTime = 0;
+let fov = 52;
+let roll = 0;
+
+export function setCameraMode(next: CameraMode, snap: boolean): void {
+  mode = next;
+  if (snap) snapped = false;
+  if (next === "title") {
+    orbitTime = 0;
+    orbitAngle = 2.15;
+  }
+}
+
+export function snapCamera(): void {
+  snapped = false;
+}
+
+export function updateCamera(dt: number, marble: Vector3, s: number, speed: number, steer: number, low: number): void {
+  const c = currentCourse();
+  if (mode === "title") {
+    orbitTime += dt;
+    orbitAngle = 2.15 + 0.32 * Math.sin(orbitTime * 0.24);
+    const sm = sampleAt(c, c.startS + 1.5);
+    orbitCenter.set(sm.x, sm.y + 0.5, sm.z);
+    flatForwardAt(c, c.startS + 3.0, FWD);
+    const radius = 6.6;
+    DES_POS.set(orbitCenter.x + Math.cos(orbitAngle) * radius, orbitCenter.y + 2.0, orbitCenter.z + Math.sin(orbitAngle) * radius);
+    DES_LOOK.copy(orbitCenter).addScaledVector(FWD, 2.4);
+    DES_LOOK.y += 0.55;
+    const k = snapped ? 1 - Math.exp(-dt * 2.4) : 1;
+    camPos.lerp(DES_POS, k);
+    camLook.lerp(DES_LOOK, k);
+    snapped = true;
+    fov = MathUtils.damp(fov, 50, 3, dt);
+    roll = MathUtils.damp(roll, 0, 5, dt);
+  } else {
+    const finishView = mode === "finish";
+    flatForwardAt(c, s, FWD);
+    flatRightAt(c, s, RIGHT);
+    const sp = Math.min(Math.max(speed, 0), 16);
+    const back = finishView ? 5.4 : MathUtils.lerp(4.0 + sp * 0.05, 3.5, low);
+    const height = finishView ? 3.1 : MathUtils.lerp(2.85, 1.85, low);
+    DES_POS.copy(marble).addScaledVector(FWD, -back);
+    DES_POS.y += height;
+    DES_POS.addScaledVector(RIGHT, steer * 0.25 * (1 - low));
+    const ahead = finishView ? 0.5 : 1.9 + sp * 0.08 + low * 0.35;
+    DES_LOOK.copy(marble).addScaledVector(FWD, ahead);
+    DES_LOOK.y += 0.3;
+    const kp = snapped ? 1 - Math.exp(-dt * 4.8) : 1;
+    const kl = snapped ? 1 - Math.exp(-dt * 8.5) : 1;
+    camPos.lerp(DES_POS, kp);
+    camLook.lerp(DES_LOOK, kl);
+    snapped = true;
+    const targetFov = finishView ? 52 : Math.min(61, 55 + sp * 0.42 + low * 1.5);
+    fov = MathUtils.damp(fov, targetFov, 4, dt);
+    roll = MathUtils.damp(roll, finishView ? 0 : -steer * 0.04 * (1 - low * 0.5), 6, dt);
+  }
+  gameCamera.position.copy(camPos);
+  gameCamera.lookAt(camLook);
+  if (Math.abs(roll) > 0.0005) gameCamera.rotateZ(roll);
+  if (Math.abs(gameCamera.fov - fov) > 0.01) {
+    gameCamera.fov = fov;
+    gameCamera.updateProjectionMatrix();
+  }
+}

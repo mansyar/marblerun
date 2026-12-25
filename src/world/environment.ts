@@ -1,0 +1,114 @@
+import { BackSide, Color, DirectionalLight, Fog, HemisphereLight, Mesh, PCFShadowMap, PlaneGeometry, ShaderMaterial, SphereGeometry, Vector3 } from "three";
+import { renderer, scene, Sky } from "clay";
+import { world } from "clay/physics";
+import { FOG_END, FOG_START, FOG_COLOR, GRAVITY, SKY } from "../settings";
+import skyVert from "./sky.vert.glsl";
+import skyFrag from "./sky.frag.glsl";
+import cloudVert from "./clouds.vert.glsl";
+import cloudFrag from "./clouds.frag.glsl";
+
+renderer.pixelRatio = Math.min(window.devicePixelRatio, 2);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = PCFShadowMap;
+renderer.toneMapping = 4;
+renderer.toneMappingExposure = 1.0;
+renderer.bloom.enabled = true;
+renderer.bloom.threshold = 1.05;
+renderer.bloom.strength = 0.32;
+renderer.bloom.radius = 0.55;
+
+scene.background = new Color(SKY);
+scene.fog = new Fog(FOG_COLOR, FOG_START, FOG_END);
+world.gravity = { x: 0, y: GRAVITY, z: 0 };
+
+// Sky dome: camera-following gradient sphere drawn behind everything.
+export const SUN_DIRECTION = new Vector3(-0.42, 0.62, 0.48).normalize();
+const skyUniforms = {
+    zenith: { value: new Color(0x1557cf) },
+    horizon: { value: new Color(0x8fc8ff) },
+    nadir: { value: new Color(0x9ccfff) },
+    sunDir: { value: SUN_DIRECTION.clone() },
+    sunColor: { value: new Color(1.0, 0.9, 0.72) },
+};
+export const skyDome = new Mesh(
+    new SphereGeometry(520, 32, 24),
+    new ShaderMaterial({
+        uniforms: skyUniforms,
+        vertexShader: skyVert,
+        fragmentShader: skyFrag,
+        side: BackSide,
+        depthWrite: false,
+        fog: false,
+    }),
+);
+skyDome.name = "skyDome";
+skyDome.renderOrder = -10;
+skyDome.frustumCulled = false;
+scene.add(skyDome);
+
+import type { CourseMood } from "../track/course";
+
+// Endless cloud sea far below the track so the course floats above a bright deck of clouds.
+const cloudUniforms = {
+    sunDir: { value: SUN_DIRECTION.clone() },
+    horizon: { value: new Color(FOG_COLOR) },
+    cloudLit: { value: new Color(0xffffff) },
+    cloudShade: { value: new Color(0x8fb4e6) },
+    deep: { value: new Color(0x6f9fdc) },
+};
+const cloudSea = new Mesh(
+    new PlaneGeometry(9000, 9000, 16, 16),
+    new ShaderMaterial({
+        uniforms: cloudUniforms,
+        vertexShader: cloudVert,
+        fragmentShader: cloudFrag,
+        depthWrite: true,
+        fog: false,
+    }),
+);
+cloudSea.name = "cloudSea";
+cloudSea.rotation.x = -Math.PI / 2;
+cloudSea.position.set(14, -9, -5);
+cloudSea.frustumCulled = false;
+scene.add(cloudSea);
+
+const hemi = new HemisphereLight(0xdfeeff, 0x9b8f85, 1.05);
+scene.add(hemi);
+const sun = new DirectionalLight(0xfff1dc, 2.9);
+sun.position.copy(SUN_DIRECTION).multiplyScalar(70).add(new Vector3(14, 4, -6));
+sun.target.position.set(14, 4, -6);
+scene.add(sun.target);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.03;
+sun.shadow.camera.far = 150;
+sun.shadow.cascades = { count: 3, practicalLambda: 0.75, fade: true };
+scene.add(sun);
+
+scene.environment = new Sky({ sunPosition: SUN_DIRECTION.clone() });
+scene.environmentIntensity = 0.025;
+
+/** Switches sky dome, clouds, fog and directional/hemisphere lighting to match a course mood. */
+export function applyCourseMood(mood: CourseMood): void {
+    SUN_DIRECTION.set(mood.sunDir[0], mood.sunDir[1], mood.sunDir[2]).normalize();
+    skyUniforms.zenith.value.setHex(mood.zenith);
+    skyUniforms.horizon.value.setHex(mood.horizon);
+    skyUniforms.nadir.value.setHex(mood.nadir);
+    skyUniforms.sunDir.value.copy(SUN_DIRECTION);
+    skyUniforms.sunColor.value.setRGB(mood.sunColor[0], mood.sunColor[1], mood.sunColor[2]);
+
+    cloudUniforms.sunDir.value.copy(SUN_DIRECTION);
+    cloudUniforms.horizon.value.setHex(mood.fog);
+    cloudUniforms.cloudLit.value.setHex(mood.cloudLit);
+    cloudUniforms.cloudShade.value.setHex(mood.cloudShade);
+    cloudUniforms.deep.value.setHex(mood.cloudDeep);
+
+    scene.background = new Color(mood.horizon);
+    scene.fog = new Fog(mood.fog, FOG_START, FOG_END);
+    sun.color.setHex(mood.sunLightColor);
+    sun.intensity = mood.sunLightIntensity;
+    sun.position.copy(SUN_DIRECTION).multiplyScalar(70).add(new Vector3(14, 4, -6));
+    hemi.color.setHex(mood.hemiSky);
+    hemi.groundColor.setHex(mood.hemiGround);
+}

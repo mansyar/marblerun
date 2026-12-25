@@ -1,0 +1,5 @@
+{
+  "title": "marblerun",
+  "entry": "main.ts",
+  "bake": ["models/world.ts", "models/sunspire.ts", "models/cloudbreak.ts", "models/props.ts"]
+}

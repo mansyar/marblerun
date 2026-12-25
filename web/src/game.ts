@@ -1,0 +1,607 @@
+import RAPIER from "@dimforge/rapier3d-compat";
+import { MathUtils, Vector3 } from "three";
+import {
+  ACCEL,
+  AIR_ACCEL,
+  BOOST_IMPULSE,
+  BRAKE_DECEL,
+  COYOTE_TIME,
+  FALL_DEPTH,
+  JUMP_SPEED,
+  MARBLE_MASS,
+  MARBLE_RADIUS,
+  MAX_SPEED,
+  STEER_ACCEL,
+  STEER_DAMPING,
+} from "../../src/settings";
+import { BestRecord, game, MedalKind } from "../../src/game/state";
+import { COURSES, COURSE_STEP, currentCourse, flatForwardAt, flatRightAt, sampleAt, setCourse } from "../../src/track/course";
+import { applyCourseMood, onWebGLContextState, renderer, scene, skyDome, updateSunFollow, webglLost } from "./environment";
+import { applyLandmarkMood } from "./landmarks";
+import { activateCourseWorld } from "./world";
+import { createMarblePhysics, holdMarble, marbleBody, marbleCollider, marbleMesh, marblePosition, placeMarble, setMarbleSkin, syncMarbleSun, syncMarbleVisual } from "./marble";
+import { gameCamera, setCameraMode, snapCamera, updateCamera } from "./camera";
+import { drive, pollInput } from "./input";
+import { updateParticles } from "./particles";
+import * as hud from "./hud";
+import * as sfx from "./audio";
+import * as fx from "./features";
+import * as ghost from "./ghost";
+
+const STAR_RADIUS = 0.78;
+const COUNTDOWN_STEP = 0.8;
+const COUNTDOWN_FROM = 2.4;
+
+const FWD = new Vector3();
+const RIGHT = new Vector3();
+const POS = new Vector3();
+const VEL = new Vector3();
+const TMP_PAD = new Vector3();
+let RAY: RAPIER.Ray;
+
+let physicsWorld: RAPIER.World;
+let best: BestRecord = { time: 0, stars: 0 };
+let progressS = 1.2;
+let checkpointIdx = 0;
+let countdownT = 0;
+let countdownNumber = 0;
+let grounded = true;
+let airTime = 0;
+let jumpBuffer = 0;
+let padLatch = -1;
+let jumpPadLatch = -1;
+let boostFlash = 0;
+let landedImpact = 0;
+let respawnGrace = 0;
+let finishHold = 0;
+let steerSmooth = 0;
+let lowBlend = 0;
+let bumperCooldown: number[] = [];
+let sweeperCooldown: number[] = [];
+const pausedPos = new Vector3();
+const pausedVel = new Vector3();
+const pausedAng = new Vector3();
+let hasPausedPose = false;
+
+function readBest(courseId: string): BestRecord {
+  try {
+    const raw = localStorage.getItem(`${courseId}.best.v1`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<BestRecord>;
+      return { time: Number(parsed.time) || 0, stars: Number(parsed.stars) || 0 };
+    }
+  } catch { /* ignore */ }
+  return { time: 0, stars: 0 };
+}
+
+function writeBest(courseId: string, rec: BestRecord): void {
+  best = { ...rec };
+  try { localStorage.setItem(`${courseId}.best.v1`, JSON.stringify(rec)); } catch { /* ignore */ }
+}
+
+function medalFor(courseId: string, time: number): MedalKind {
+  if (time <= 0) return "none";
+  const c = COURSES.find((i) => i.id === courseId) ?? currentCourse();
+  if (time <= c.medal.platinum) return "platinum";
+  if (time <= c.medal.gold) return "gold";
+  if (time <= c.medal.silver) return "silver";
+  if (time <= c.medal.bronze) return "bronze";
+  return "none";
+}
+
+function selectCourse(id: string): void {
+  const c = setCourse(id);
+  activateCourseWorld(physicsWorld, c.id);
+  applyCourseMood(c.mood);
+  applyLandmarkMood(c.mood);
+  syncMarbleSun();
+  fx.rebuildCourseFeatures();
+  bumperCooldown = c.bumpers.map(() => 0);
+  sweeperCooldown = c.sweepers.map(() => 0);
+  best = readBest(c.id);
+  ghost.loadGhost(c.id);
+  game.courseId = c.id;
+  game.courseTitle = c.title;
+  game.starsTotal = c.stars.length;
+  game.checkpointsTotal = c.checkpoints.length;
+  game.bestTime = best.time;
+  game.bestStars = best.stars;
+  progressS = c.startS;
+  checkpointIdx = 0;
+  holdMarble(c.startS, POS);
+  snapCamera();
+  hud.refreshTrackSelection();
+}
+
+function beginCountdown(): void {
+  sfx.unlockAudio();
+  const c = currentCourse();
+  game.phase = "countdown";
+  game.paused = false;
+  hasPausedPose = false;
+  hud.hidePause();
+  game.time = 0;
+  game.stars = 0;
+  game.falls = 0;
+  game.checkpoint = 0;
+  game.boosting = false;
+  game.finalTime = 0;
+  game.newBest = false;
+  game.medal = "none";
+  game.progress = 0;
+  game.bestTime = best.time;
+  game.bestStars = best.stars;
+  checkpointIdx = 0;
+  progressS = c.startS;
+  countdownT = COUNTDOWN_FROM;
+  countdownNumber = 0;
+  padLatch = -1;
+  jumpPadLatch = -1;
+  bumperCooldown.fill(0);
+  sweeperCooldown.fill(0);
+  boostFlash = 0;
+  jumpBuffer = 0;
+  airTime = 0;
+  grounded = true;
+  respawnGrace = 0;
+  finishHold = 0;
+  lowBlend = 0;
+  fx.resetFeatures();
+  ghost.hideGhost();
+  hud.hideScreens();
+  hud.clearToast();
+  setCameraMode("chase", false);
+  holdMarble(c.startS, POS);
+}
+
+function setPaused(next: boolean): void {
+  if (game.paused === next || (next && game.phase !== "running")) return;
+  game.paused = next;
+  if (next) {
+    marblePosition(pausedPos);
+    const v = marbleBody.linvel();
+    const w = marbleBody.angvel();
+    pausedVel.set(v.x, v.y, v.z);
+    pausedAng.set(w.x, w.y, w.z);
+    hasPausedPose = true;
+    marbleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    marbleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    marbleBody.resetForces(true);
+    hud.showPause();
+  } else {
+    if (hasPausedPose) {
+      marbleBody.setTranslation({ x: pausedPos.x, y: pausedPos.y, z: pausedPos.z }, true);
+      marbleBody.setLinvel({ x: pausedVel.x, y: pausedVel.y, z: pausedVel.z }, true);
+      marbleBody.setAngvel({ x: pausedAng.x, y: pausedAng.y, z: pausedAng.z }, true);
+      hasPausedPose = false;
+    }
+    hud.hidePause();
+  }
+}
+
+function returnToTitle(): void {
+  const c = currentCourse();
+  game.paused = false;
+  hasPausedPose = false;
+  game.phase = "title";
+  fx.resetFeatures();
+  ghost.hideGhost();
+  hud.showTitle();
+  hud.clearToast();
+  setCameraMode("title", false);
+  holdMarble(c.startS, POS);
+}
+
+function doRespawn(fell: boolean): void {
+  const c = currentCourse();
+  const s = checkpointIdx === 0 ? c.startS : c.checkpoints[checkpointIdx - 1].s;
+  progressS = s;
+  placeMarble(s, 1.7, MARBLE_RADIUS + 0.07);
+  snapCamera();
+  respawnGrace = 0.35;
+  jumpBuffer = 0;
+  airTime = 0;
+  if (fell) {
+    game.falls += 1;
+    sfx.fall();
+    fx.respawnFx(s);
+    hud.flashVeil();
+    hud.toast("FELL — BACK TO CHECKPOINT", "warn");
+  } else {
+    sfx.respawn();
+    fx.respawnFx(s);
+  }
+}
+
+function updateProgress(pos: Vector3): void {
+  const c = currentCourse();
+  const samples = c.samples;
+  const last = samples.length - 1;
+  const center = Math.max(0, Math.min(last, Math.round((progressS - samples[0].s) / COURSE_STEP)));
+  let bestI = center;
+  let bestD = Infinity;
+  for (let i = Math.max(0, center - 56); i <= Math.min(last, center + 56); i += 1) {
+    const sm = samples[i];
+    const d = (pos.x - sm.x) ** 2 + (pos.y - sm.y) ** 2 + (pos.z - sm.z) ** 2;
+    if (d < bestD) { bestD = d; bestI = i; }
+  }
+  if (bestD > 9) {
+    for (let i = 0; i <= last; i += 1) {
+      const sm = samples[i];
+      const d = (pos.x - sm.x) ** 2 + (pos.y - sm.y) ** 2 + (pos.z - sm.z) ** 2;
+      if (d < bestD) { bestD = d; bestI = i; }
+    }
+  }
+  const sm = samples[bestI];
+  const fl = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+  const ds = ((pos.x - sm.x) * sm.tx + (pos.z - sm.z) * sm.tz) / fl;
+  progressS = Math.max(0, Math.min(c.length, sm.s + MathUtils.clamp(ds, -COURSE_STEP, COURSE_STEP)));
+}
+
+function fixedUpdate(dt: number): void {
+  const body = marbleBody;
+  if (game.phase === "finished") {
+    body.resetForces(true);
+    const v = body.linvel();
+    const damp = grounded ? 2.6 : 0.4;
+    body.addForce({ x: -v.x * damp, y: 0, z: -v.z * damp }, true);
+    physicsWorld.step();
+    return;
+  }
+  if (game.phase !== "running" || game.paused) {
+    return;
+  }
+  body.resetForces(true);
+  game.time += dt;
+  fx.stepSweepers(dt);
+  const c = currentCourse();
+  const pos = marblePosition(POS);
+  flatForwardAt(c, progressS, FWD);
+  flatRightAt(c, progressS, RIGHT);
+
+  const rayLen = MARBLE_RADIUS + 0.14;
+  RAY.origin.x = pos.x; RAY.origin.y = pos.y; RAY.origin.z = pos.z;
+  RAY.dir.x = 0; RAY.dir.y = -1; RAY.dir.z = 0;
+  const hitDown = physicsWorld.castRay(RAY, rayLen, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, marbleCollider);
+  let hitLeft: RAPIER.RayColliderHit | null = null;
+  if (!hitDown) {
+    RAY.dir.x = -RIGHT.x * 0.6; RAY.dir.y = -0.8; RAY.dir.z = -RIGHT.z * 0.6;
+    hitLeft = physicsWorld.castRay(RAY, rayLen, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, marbleCollider);
+  }
+  let hitRight: RAPIER.RayColliderHit | null = null;
+  if (!hitDown && !hitLeft) {
+    RAY.dir.x = RIGHT.x * 0.6; RAY.dir.y = -0.8; RAY.dir.z = RIGHT.z * 0.6;
+    hitRight = physicsWorld.castRay(RAY, rayLen, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, marbleCollider);
+  }
+
+  const wasGrounded = grounded;
+  grounded = Boolean(hitDown || hitLeft || hitRight);
+  if (grounded) {
+    if (!wasGrounded && airTime > 0.16) landedImpact = Math.min(1, airTime / 0.5);
+    airTime = 0;
+  } else {
+    airTime += dt;
+  }
+
+  const v = body.linvel();
+  const fwdSpeed = v.x * FWD.x + v.z * FWD.z;
+  const sideSpeed = v.x * RIGHT.x + v.z * RIGHT.z;
+  let fxForce = 0;
+  let fzForce = 0;
+  const control = respawnGrace > 0 ? 0.25 : 1;
+  const forward = drive.forward * control;
+  const steer = drive.steer * control;
+
+  if (forward > 0 && fwdSpeed < MAX_SPEED) {
+    const a = ACCEL * forward * (grounded ? 1 : AIR_ACCEL / ACCEL);
+    fxForce += FWD.x * a; fzForce += FWD.z * a;
+  } else if (forward < 0) {
+    const a = (fwdSpeed > 0.5 ? BRAKE_DECEL : ACCEL * 0.55) * forward * (grounded ? 1 : fwdSpeed > 0.5 ? 0.12 : 0.4);
+    fxForce += FWD.x * a; fzForce += FWD.z * a;
+  }
+  if (steer !== 0) {
+    const a = STEER_ACCEL * steer * (grounded ? 1 : 0.42);
+    fxForce += RIGHT.x * a; fzForce += RIGHT.z * a;
+  }
+  if (grounded) {
+    const grip = STEER_DAMPING * (steer === 0 ? 1.35 : 1);
+    fxForce -= RIGHT.x * sideSpeed * grip; fzForce -= RIGHT.z * sideSpeed * grip;
+  }
+  body.addForce({ x: fxForce * MARBLE_MASS, y: 0, z: fzForce * MARBLE_MASS }, true);
+
+  jumpBuffer -= dt;
+  if (drive.jumpPressed) { jumpBuffer = 0.16; drive.jumpPressed = false; }
+  if (jumpBuffer > 0 && (grounded || airTime <= COYOTE_TIME) && respawnGrace <= 0) {
+    body.setLinvel({ x: v.x + FWD.x * 0.45, y: (v.y > 0 ? v.y * 0.4 : 0) + JUMP_SPEED, z: v.z + FWD.z * 0.45 }, true);
+    jumpBuffer = 0; grounded = false; airTime = COYOTE_TIME + 0.05;
+    sfx.jump(); fx.jumpFx(pos.x, pos.y, pos.z);
+  }
+
+  let onPad = -1;
+  for (let b = 0; b < c.boosts.length; b += 1) {
+    if (progressS >= c.boosts[b].s0 && progressS <= c.boosts[b].s1) onPad = b;
+  }
+  if (onPad >= 0 && onPad !== padLatch && respawnGrace <= 0) {
+    const sm = sampleAt(c, progressS);
+    const cv = body.linvel();
+    const dv = Math.max(0, Math.min(BOOST_IMPULSE, 12.8 - Math.hypot(cv.x, cv.z)));
+    if (dv > 0) body.applyImpulse({ x: sm.tx * dv * MARBLE_MASS, y: 0, z: sm.tz * dv * MARBLE_MASS }, true);
+    const bv = body.linvel();
+    body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
+    boostFlash = 0.55; sfx.boost(); fx.boostFx();
+  }
+  padLatch = onPad;
+
+  let onJp = -1;
+  for (let j = 0; j < c.jumpPads.length; j += 1) {
+    const jp = c.jumpPads[j];
+    const dx = pos.x - jp.x; const dz = pos.z - jp.z;
+    if (dx * dx + dz * dz < 0.38 * 0.38 && pos.y - jp.y > -0.1 && pos.y - jp.y < 0.52) onJp = j;
+  }
+  if (onJp >= 0 && onJp !== jumpPadLatch && respawnGrace <= 0) {
+    const cv = body.linvel();
+    body.setLinvel({ x: cv.x, y: Math.max(cv.y, c.jumpPads[onJp].power), z: cv.z }, true);
+    grounded = false; airTime = COYOTE_TIME + 0.05;
+    sfx.spring(); fx.triggerJumpPadFx(onJp);
+  }
+  jumpPadLatch = onJp;
+
+  for (let i = 0; i < c.bumpers.length; i += 1) {
+    const cd = Math.max(0, (bumperCooldown[i] ?? 0) - dt);
+    bumperCooldown[i] = cd;
+    const bm = c.bumpers[i];
+    const dx = pos.x - bm.x; const dz = pos.z - bm.z;
+    const minD = MARBLE_RADIUS + bm.radius;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < minD * minD && pos.y - bm.y > -0.12 && pos.y - bm.y < 0.56) {
+      const dist = Math.max(1e-4, Math.sqrt(d2));
+      const nx = dx / dist; const nz = dz / dist;
+      const push = minD - dist + 0.015;
+      body.setTranslation({ x: pos.x + nx * push, y: pos.y, z: pos.z + nz * push }, true);
+      if (cd <= 0) {
+        const cv = body.linvel();
+        const vn = cv.x * nx + cv.z * nz;
+        const dv = Math.max(4.6, -vn * 1.15) - vn;
+        body.setLinvel({ x: cv.x + nx * dv, y: Math.max(cv.y, 0.35), z: cv.z + nz * dv }, true);
+        bumperCooldown[i] = 0.14; sfx.bumper(); fx.hitBumperFx(i);
+      }
+    }
+  }
+
+  for (let i = 0; i < c.sweepers.length; i += 1) {
+    const cd = Math.max(0, (sweeperCooldown[i] ?? 0) - dt);
+    sweeperCooldown[i] = cd;
+    const angVel = fx.getSweeperPaddle(i, TMP_PAD);
+    const dx = pos.x - TMP_PAD.x; const dy = pos.y - TMP_PAD.y; const dz = pos.z - TMP_PAD.z;
+    const minD = MARBLE_RADIUS + 0.18;
+    if (Math.abs(dy) < 0.34 && dx * dx + dz * dz < minD * minD) {
+      const dist = Math.max(1e-4, Math.hypot(dx, dz));
+      let nx = dx / dist; let nz = dz / dist;
+      const push = minD - dist + 0.02;
+      body.setTranslation({ x: pos.x + nx * push, y: pos.y, z: pos.z + nz * push }, true);
+      if (cd <= 0) {
+        flatRightAt(c, c.sweepers[i].s, VEL);
+        const sd = angVel >= 0 ? 1 : -1;
+        nx = nx * 0.45 + VEL.x * sd * 0.55; nz = nz * 0.45 + VEL.z * sd * 0.55;
+        const nl = Math.max(1e-4, Math.hypot(nx, nz)); nx /= nl; nz /= nl;
+        const cv = body.linvel();
+        const kick = 4.2 + Math.abs(angVel) * 0.9;
+        body.setLinvel({ x: cv.x + nx * kick, y: Math.max(cv.y, 0.25), z: cv.z + nz * kick }, true);
+        sweeperCooldown[i] = 0.2; sfx.bonk(); fx.hitSweeperFx(TMP_PAD.x, TMP_PAD.y, TMP_PAD.z);
+      }
+    }
+  }
+
+  physicsWorld.step();
+}
+
+function finishRun(): void {
+  const c = currentCourse();
+  game.phase = "finished";
+  game.finalTime = game.time;
+  finishHold = 0;
+  const medal = medalFor(c.id, game.finalTime);
+  game.medal = medal;
+  game.newBest = best.time === 0 || game.finalTime < best.time;
+  if (game.newBest) writeBest(c.id, { time: game.finalTime, stars: game.stars });
+  if (game.newBest || !ghost.hasGhost()) {
+    marblePosition(POS);
+    ghost.saveGhostBest(c.id, POS, marbleMesh.quaternion);
+  }
+  ghost.hideGhost();
+  game.bestTime = best.time;
+  game.bestStars = best.stars;
+  game.progress = 1;
+  setCameraMode("finish", false);
+  sfx.finish(medal);
+  fx.finishFx();
+  hud.showResults();
+}
+
+function frameUpdate(dt: number): void {
+  pollInput(game.phase === "running" && !game.paused);
+  if (drive.mutePressed) { drive.mutePressed = false; sfx.unlockAudio(); game.muted = sfx.toggleMute(); hud.refreshMute(); }
+  if (drive.pausePressed) { drive.pausePressed = false; if (game.phase === "running") setPaused(!game.paused); }
+  if (game.paused) {
+    drive.confirmPressed = false; drive.respawnPressed = false;
+    sfx.setRoll(0, false, lowBlend);
+    hud.syncHud();
+    return;
+  }
+
+  const c = currentCourse();
+  if (game.phase === "title") {
+    progressS = c.startS;
+    holdMarble(c.startS, POS);
+    if (drive.confirmPressed) beginCountdown();
+  } else if (game.phase === "countdown") {
+    holdMarble(c.startS, POS);
+    countdownT -= dt;
+    const num = Math.ceil(countdownT / COUNTDOWN_STEP);
+    if (num !== countdownNumber && num >= 1) {
+      countdownNumber = num;
+      hud.showCountdown(String(num));
+      sfx.beep(num);
+    }
+    if (countdownT <= 0) {
+      game.phase = "running";
+      game.time = 0;
+      hud.showCountdown("GO!");
+      sfx.go();
+      placeMarble(c.startS, 1.3, MARBLE_RADIUS + 0.05);
+      progressS = c.startS;
+      ghost.startGhostRun();
+    }
+  } else if (game.phase === "running") {
+    const pos = marblePosition(POS);
+    updateProgress(pos);
+    ghost.stepGhost(game.time, pos, marbleMesh.quaternion);
+    if (respawnGrace > 0) respawnGrace -= dt;
+    if (boostFlash > 0) boostFlash -= dt;
+
+    const v = marbleBody.linvel();
+    game.speed = Math.hypot(v.x, v.y, v.z);
+    game.grounded = grounded;
+    game.boosting = boostFlash > 0;
+    game.progress = MathUtils.clamp(progressS / c.finishS, 0, 1);
+
+    if (landedImpact > 0) {
+      sfx.land(landedImpact);
+      fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, landedImpact);
+      landedImpact = 0;
+    }
+
+    const here = sampleAt(c, progressS);
+    if (pos.y < here.y - FALL_DEPTH || pos.y < -30) doRespawn(true);
+    else if (drive.respawnPressed && respawnGrace <= 0) doRespawn(false);
+
+    for (const st of c.stars) {
+      if (fx.isStarTaken(st.index)) continue;
+      if ((pos.x - st.x) ** 2 + (pos.y - st.y) ** 2 + (pos.z - st.z) ** 2 < STAR_RADIUS * STAR_RADIUS) {
+        game.stars += 1;
+        fx.collectStar(st.index);
+        sfx.star(game.stars);
+      }
+    }
+
+    for (const cp of c.checkpoints) {
+      if (cp.index > checkpointIdx && progressS >= cp.s) {
+        checkpointIdx = cp.index;
+        game.checkpoint = cp.index;
+        const delta = ghost.recordSplit(cp.index - 1, game.time);
+        sfx.checkpoint();
+        fx.checkpointFx(cp.index);
+        if (cp.s < c.finishS - 2) {
+          if (delta !== undefined) {
+            hud.toastSplit("CHECKPOINT", `${delta <= 0 ? "" : "+"}${delta.toFixed(2)}s`, delta <= 0 ? "ahead" : "behind");
+          } else {
+            hud.toast("CHECKPOINT", "good");
+          }
+        }
+      }
+    }
+
+    if (progressS >= c.finishS) finishRun();
+  } else if (game.phase === "finished") {
+    finishHold += dt;
+    marblePosition(POS);
+    updateProgress(POS);
+    const v = marbleBody.linvel();
+    game.speed = Math.hypot(v.x, v.y, v.z);
+    if (drive.confirmPressed && finishHold > 0.9) beginCountdown();
+  }
+
+  let lowTarget = 0;
+  if (game.phase === "running" || game.phase === "finished") {
+    for (const span of c.lowCeiling) {
+      if (progressS > span.s0 - 3.0 && progressS < span.s1 + 5.0) lowTarget = 1;
+    }
+  }
+  lowBlend = MathUtils.damp(lowBlend, lowTarget, 4.0, dt);
+  steerSmooth = MathUtils.damp(steerSmooth, drive.steer, 9, dt);
+  drive.confirmPressed = false;
+  drive.respawnPressed = false;
+
+  fx.updateFeatures(dt);
+  syncMarbleVisual();
+  updateParticles(dt, marbleMesh.position, game.phase === "running" ? game.speed : 0, grounded);
+  sfx.setRoll(game.phase === "running" ? game.speed : 0, grounded, lowBlend);
+  hud.syncHud();
+}
+
+export function initGame(world: RAPIER.World): void {
+  physicsWorld = world;
+  RAY = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
+  createMarblePhysics(world);
+  selectCourse("skyrail");
+
+  hud.hudActions.onStart = () => { if (game.phase === "title") { sfx.unlockAudio(); sfx.click(); beginCountdown(); } };
+  hud.hudActions.onRestart = () => { if (game.phase === "finished" || game.paused) { sfx.unlockAudio(); sfx.click(); beginCountdown(); } };
+  hud.hudActions.onTitle = () => { if (game.phase === "finished" || game.paused) { sfx.unlockAudio(); sfx.click(); returnToTitle(); } };
+  hud.hudActions.onResume = () => { if (game.paused) { sfx.click(); setPaused(false); } };
+  hud.hudActions.onRespawn = () => { if (game.phase === "running" && !game.paused && respawnGrace <= 0) doRespawn(false); };
+  hud.hudActions.onTogglePause = () => { if (game.phase === "running") { sfx.unlockAudio(); setPaused(!game.paused); } };
+  hud.hudActions.onToggleMute = () => { sfx.unlockAudio(); game.muted = sfx.toggleMute(); hud.refreshMute(); };
+  hud.hudActions.onSelectCourse = (id) => { if (game.phase === "title") { sfx.unlockAudio(); sfx.click(); selectCourse(id); } };
+  hud.hudActions.onNextCourse = () => {
+    if (game.phase === "finished") {
+      sfx.unlockAudio(); sfx.click();
+      const idx = COURSES.findIndex((item) => item.id === currentCourse().id);
+      selectCourse(COURSES[(idx + 1) % COURSES.length].id);
+      beginCountdown();
+    }
+  };
+  hud.hudActions.onSelectSkin = (id) => { if (game.phase === "title") { sfx.unlockAudio(); sfx.click(); setMarbleSkin(id); hud.refreshSkinSelection(); } };
+  hud.hudActions.getCourseMedal = (id) => medalFor(id, readBest(id).time);
+
+  hud.showTitle();
+  hud.hideLoading();
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (game.phase === "running" && !game.paused) setPaused(true);
+      sfx.suspendAudio();
+    } else {
+      sfx.resumeAudio();
+    }
+  });
+
+  onWebGLContextState((lost) => {
+    if (lost) {
+      if (game.phase === "running" && !game.paused) setPaused(true);
+      hud.toast("DISPLAY LOST — RESTORING", "warn");
+    } else {
+      hud.clearToast();
+    }
+  });
+
+  const FIXED_DT = 1 / 60;
+  let acc = 0;
+  let lastT = performance.now();
+
+  function tick(now: number): void {
+    requestAnimationFrame(tick);
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+    lastT = now;
+
+    if (!game.paused && !webglLost) {
+      acc += dt;
+      while (acc >= FIXED_DT) {
+        fixedUpdate(FIXED_DT);
+        acc -= FIXED_DT;
+      }
+    }
+    frameUpdate(dt);
+    marblePosition(POS);
+    updateCamera(dt, POS, progressS, game.speed, game.phase === "running" ? steerSmooth : 0, lowBlend);
+    skyDome.position.copy(gameCamera.position);
+    updateSunFollow(POS);
+    if (!webglLost) renderer.render(scene, gameCamera);
+  }
+  requestAnimationFrame(tick);
+
+  // Expose tiny read-only state hook for automated smoke checks.
+  (window as unknown as { __SKYRAIL__?: unknown }).__SKYRAIL__ = {
+    getState: () => ({ ...game, ghost: ghost.hasGhost(), pos: POS.toArray() }),
+  };
+}

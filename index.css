@@ -1,0 +1,7 @@
+html { font-size: min(100vw / 80, 100vh / 45); }
+body { line-height: 1.4; }
+button, input, select, textarea { font: inherit; }
+:root { --edge-inset: 3rem; --ui-gap: 0.75rem; }
+@media (max-width: 1280px), (max-height: 720px) {
+    :root { --edge-inset: 1.5rem; --ui-gap: 0.5rem; }
+}

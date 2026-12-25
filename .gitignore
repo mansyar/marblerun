@@ -1,0 +1,7 @@
+.clay/
+.agents/
+assets/.agents/
+dist/
+*.log
+.DS_Store
+Thumbs.db

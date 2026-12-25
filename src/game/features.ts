@@ -1,0 +1,657 @@
+import {
+    Color,
+    Group,
+    Material,
+    Mesh,
+    MeshPhysicalMaterial,
+    MeshStandardMaterial,
+    Object3D,
+    Texture,
+    Vector2,
+    Vector3,
+} from "three";
+import { ColorSequence, NormalId, NumberRange, NumberSequence, ParticleEmitter, ParticleOrientation, assets, scene } from "clay";
+import { currentCourse, sampleAt, trackPoint } from "../track/course";
+import { marbleRoot } from "./marble";
+
+// ---------------------------------------------------------------------------
+// Materials
+// ---------------------------------------------------------------------------
+
+const goldMat = new MeshStandardMaterial({ color: 0xffc538, metalness: 0.15, roughness: 0.28, emissive: 0xffa000, emissiveIntensity: 2.6 });
+const chevronMat = new MeshStandardMaterial({ color: 0x0c3140, metalness: 0.2, roughness: 0.3, emissive: 0x35e6ff, emissiveIntensity: 2.0 });
+const brassMat = new MeshStandardMaterial({ color: 0xe0a94b, metalness: 0.45, roughness: 0.3, emissive: 0x3a2508, emissiveIntensity: 0.25 });
+const coralMat = new MeshStandardMaterial({ color: 0xf2683f, metalness: 0.05, roughness: 0.34, emissive: 0x9c2a0c, emissiveIntensity: 0.25 });
+const tealMat = new MeshStandardMaterial({ color: 0x2bb3c4, metalness: 0.05, roughness: 0.34, emissive: 0x0a4a55, emissiveIntensity: 0.3 });
+const charcoalMat = new MeshStandardMaterial({ color: 0x27303c, metalness: 0.1, roughness: 0.45 });
+const whiteMat = new MeshStandardMaterial({ color: 0xfffaf0, metalness: 0.0, roughness: 0.4 });
+const postMat = new MeshPhysicalMaterial({ color: 0xfff1d6, roughness: 0.3, metalness: 0.0, emissive: 0xffe2b0, emissiveIntensity: 0.14 });
+const springMat = new MeshStandardMaterial({ color: 0x2ee6b8, metalness: 0.1, roughness: 0.26, emissive: 0x16c99b, emissiveIntensity: 1.4 });
+
+// ---------------------------------------------------------------------------
+// Baked props (star, chevron, gates)
+// ---------------------------------------------------------------------------
+
+const propsRoot = assets.gltf("assets/models/props.glb").scene;
+propsRoot.updateMatrixWorld(true);
+
+function findNode(name: string): Object3D {
+    const holder: { node: Object3D | undefined } = { node: undefined };
+    propsRoot.traverse((o: Object3D): void => {
+        if (holder.node === undefined && o.name === name) {
+            holder.node = o;
+        }
+    });
+    const node = holder.node;
+    if (node === undefined) {
+        throw new Error(`props.glb is missing node ${name}`);
+    }
+    return node;
+}
+
+function baseMaterialFor(name: string): Material | undefined {
+    if (name.startsWith("star") || name.startsWith("sgCap") || name.startsWith("finCap") || name.startsWith("bmRing") || name.startsWith("swTrim")) {
+        return goldMat;
+    }
+    if (name.startsWith("sgPost") || name.startsWith("cpPost") || name.startsWith("finPost") || name.startsWith("swPost") || name.startsWith("bmKnob")) {
+        return postMat;
+    }
+    if (
+        name.startsWith("sgBase") ||
+        name.startsWith("sgBeam") ||
+        name.startsWith("cpBase") ||
+        name.startsWith("cpBeam") ||
+        name.startsWith("bmCap") ||
+        name.startsWith("swBase") ||
+        name.startsWith("swBeam") ||
+        name.startsWith("swPaddle")
+    ) {
+        return coralMat;
+    }
+    if (name.startsWith("sgLamp")) {
+        return tealMat;
+    }
+    if (name.startsWith("finBase") || name.startsWith("jpRing")) {
+        return tealMat;
+    }
+    if (name.startsWith("finBeam") || name.startsWith("bmBase") || name.startsWith("jpBase") || name.startsWith("swHub") || name.startsWith("swRod")) {
+        return brassMat;
+    }
+    if (name.startsWith("jpDisc")) {
+        return springMat;
+    }
+    if (name.startsWith("finTileDark")) {
+        return charcoalMat;
+    }
+    if (name.startsWith("finTileLight")) {
+        return whiteMat;
+    }
+    return undefined;
+}
+
+function dressClone(node: Object3D, lampMat?: MeshStandardMaterial): void {
+    node.traverse((o: Object3D): void => {
+        if (!(o instanceof Mesh)) {
+            return;
+        }
+        let mat: Material | undefined = undefined;
+        if (o.name.startsWith("cpLamp") && lampMat !== undefined) {
+            mat = lampMat;
+        } else {
+            mat = baseMaterialFor(o.name);
+        }
+        if (mat === undefined) {
+            return;
+        }
+        o.material = mat;
+        const glow = mat === goldMat || mat === chevronMat || mat === tealMat || mat === lampMat;
+        o.castShadow = !glow;
+        o.receiveShadow = !glow;
+    });
+}
+
+const coursePropsRoot = new Group();
+coursePropsRoot.name = "courseProps";
+scene.add(coursePropsRoot);
+
+function yawAt(arc: number): number {
+    const sm = sampleAt(currentCourse(), arc);
+    return Math.atan2(-sm.tz, sm.tx);
+}
+
+/** Places an object at arc length s, offset to the right and up, rotated to face along the course. */
+function placeOnTrack(object: Object3D, arc: number, right: number, lift: number): void {
+    const p = trackPoint(currentCourse(), arc, right, lift);
+    object.position.copy(p);
+    object.rotation.set(0, yawAt(arc), 0);
+}
+
+// --- Templates & dynamic course props ---------------------------------------
+
+type StarVisual = { root: Group; spinner: Group; taken: boolean };
+type CheckpointVisual = { lanternMat: MeshStandardMaterial; passed: boolean; flash: number };
+type BumperVisual = { root: Group; pop: number };
+type JumpPadVisual = { disc: Object3D | undefined; pop: number };
+type SweeperVisual = {
+    pivot: Object3D | undefined;
+    paddle: Object3D | undefined;
+    speed: number;
+    phase: number;
+    maxAngleRad: number;
+    angle: number;
+    angVel: number;
+    flash: number;
+};
+
+const starTemplate = findNode("star");
+const chevronTemplate = findNode("chevron");
+const startGateTemplate = findNode("startGate");
+const checkpointTemplate = findNode("checkpointGate");
+const finishArchTemplate = findNode("finishArch");
+const bumperTemplate = findNode("bumper");
+const jumpPadTemplate = findNode("jumpPad");
+const sweeperTemplate = findNode("sweeper");
+
+const starVisuals: StarVisual[] = [];
+const chevrons: Group[] = [];
+const checkpointVisuals: CheckpointVisual[] = [];
+const bumperVisuals: BumperVisual[] = [];
+const jumpPadVisuals: JumpPadVisual[] = [];
+const sweeperVisuals: SweeperVisual[] = [];
+
+/** Clears and rebuilds every star, chevron, gate and obstacle for the active course. */
+export function rebuildCourseFeatures(): void {
+    while (coursePropsRoot.children.length > 0) {
+        const child = coursePropsRoot.children[coursePropsRoot.children.length - 1]!;
+        coursePropsRoot.remove(child);
+    }
+    starVisuals.length = 0;
+    chevrons.length = 0;
+    checkpointVisuals.length = 0;
+    bumperVisuals.length = 0;
+    jumpPadVisuals.length = 0;
+    sweeperVisuals.length = 0;
+
+    const c = currentCourse();
+
+    for (const st of c.stars) {
+        const root = new Group();
+        root.name = `star_${st.index}`;
+        const spinner = new Group();
+        const coin = starTemplate.clone(true);
+        dressClone(coin);
+        coin.rotation.x = -Math.PI / 2;
+        spinner.add(coin);
+        root.add(spinner);
+        root.position.set(st.x, st.y, st.z);
+        coursePropsRoot.add(root);
+        starVisuals.push({ root, spinner, taken: false });
+    }
+
+    for (const pad of c.boosts) {
+        let arc = pad.s0 + 0.22;
+        while (arc < pad.s1 - 0.05) {
+            const row = new Group();
+            const left = chevronTemplate.clone(true);
+            const right = chevronTemplate.clone(true);
+            dressClone(left);
+            dressClone(right);
+            left.position.set(0, 0, -0.21);
+            right.position.set(0, 0, 0.21);
+            row.add(left);
+            row.add(right);
+            placeOnTrack(row, arc, 0, 0.035);
+            coursePropsRoot.add(row);
+            chevrons.push(row);
+            arc += 0.5;
+        }
+    }
+
+    const startGate = startGateTemplate.clone(true);
+    dressClone(startGate);
+    placeOnTrack(startGate, c.startS + 1.0, 0, 0);
+    coursePropsRoot.add(startGate);
+
+    for (const cp of c.checkpoints) {
+        const lanternMat = new MeshStandardMaterial({ color: 0x37485c, metalness: 0.2, roughness: 0.35, emissive: 0x000000, emissiveIntensity: 0 });
+        const arch = checkpointTemplate.clone(true);
+        arch.name = `checkpointGate_${cp.index}`;
+        dressClone(arch, lanternMat);
+        placeOnTrack(arch, cp.s, 0, 0);
+        coursePropsRoot.add(arch);
+        checkpointVisuals.push({ lanternMat, passed: false, flash: 0 });
+    }
+
+    const finishArch = finishArchTemplate.clone(true);
+    dressClone(finishArch);
+    placeOnTrack(finishArch, c.finishS, 0, 0);
+    coursePropsRoot.add(finishArch);
+
+    for (const bm of c.bumpers) {
+        const root = new Group();
+        root.name = `bumper_${bm.index}`;
+        const body = bumperTemplate.clone(true);
+        dressClone(body);
+        root.add(body);
+        placeOnTrack(root, bm.s, bm.lateral, 0);
+        coursePropsRoot.add(root);
+        bumperVisuals.push({ root, pop: 0 });
+    }
+
+    for (const jp of c.jumpPads) {
+        const root = new Group();
+        root.name = `jumpPad_${jp.index}`;
+        const pad = jumpPadTemplate.clone(true);
+        dressClone(pad);
+        const disc = pad.getObjectByName("jpDiscGroup");
+        root.add(pad);
+        placeOnTrack(root, jp.s, 0, 0.005);
+        coursePropsRoot.add(root);
+        jumpPadVisuals.push({ disc, pop: 0 });
+    }
+
+    for (const sw of c.sweepers) {
+        const root = new Group();
+        root.name = `sweeper_${sw.index}`;
+        const gate = sweeperTemplate.clone(true);
+        dressClone(gate);
+        const pivot = gate.getObjectByName("swPivot");
+        const paddle = gate.getObjectByName("swPaddle");
+        root.add(gate);
+        placeOnTrack(root, sw.s, 0, 0);
+        coursePropsRoot.add(root);
+        sweeperVisuals.push({
+            pivot,
+            paddle,
+            speed: sw.speed,
+            phase: sw.phase,
+            maxAngleRad: (sw.maxAngleDeg * Math.PI) / 180,
+            angle: 0,
+            angVel: 0,
+            flash: 0,
+        });
+    }
+}
+
+export function isStarTaken(index: number): boolean {
+    const v = starVisuals[index];
+    return v === undefined ? true : v.taken;
+}
+
+export function collectStar(index: number): void {
+    const v = starVisuals[index];
+    if (v === undefined) {
+        return;
+    }
+    v.taken = true;
+    v.root.visible = false;
+    burstAt(starBurst, v.root.position.x, v.root.position.y, v.root.position.z, 26);
+}
+
+// ---------------------------------------------------------------------------
+// Particles
+// ---------------------------------------------------------------------------
+
+const soft = assets.texture("assets/textures/particles/soft.png");
+
+type BurstSpec = {
+    from: Color;
+    to: Color;
+    speedMin: number;
+    speedMax: number;
+    lifeMin: number;
+    lifeMax: number;
+    size0: number;
+    size1: number;
+    gravityY: number;
+    spreadDeg: number;
+    brightness: number;
+    drag: number;
+};
+
+function makeBurst(spec: BurstSpec): ParticleEmitter {
+    const e = new ParticleEmitter();
+    e.name = "burst";
+    e.texture = soft as Texture;
+    e.enabled = false;
+    e.rate = 0;
+    e.lifetime = new NumberRange(spec.lifeMin, spec.lifeMax);
+    e.speed = new NumberRange(spec.speedMin, spec.speedMax);
+    e.size = new NumberSequence(spec.size0, spec.size1);
+    e.color = new ColorSequence(spec.from, spec.to);
+    e.transparency = new NumberSequence(0, 1);
+    e.spreadAngle = new Vector2(spec.spreadDeg, spec.spreadDeg);
+    e.emissionDirection = NormalId.Top;
+    e.orientation = ParticleOrientation.FacingCamera;
+    e.shape = "Sphere";
+    e.shapeStyle = "Volume";
+    e.shapeInOut = "Outward";
+    e.shapePartial = 0.12;
+    e.acceleration = new Vector3(0, spec.gravityY, 0);
+    e.drag = spec.drag;
+    e.lightEmission = 0.85;
+    e.brightness = spec.brightness;
+    e.velocityInheritance = 0;
+    scene.add(e);
+    return e;
+}
+
+const starBurst = makeBurst({
+    from: new Color(0xffe27a),
+    to: new Color(0xffffff),
+    speedMin: 2.2,
+    speedMax: 5.4,
+    lifeMin: 0.35,
+    lifeMax: 0.75,
+    size0: 0.3,
+    size1: 0,
+    gravityY: -2.5,
+    spreadDeg: 180,
+    brightness: 2.4,
+    drag: 2.2,
+});
+const boostBurst = makeBurst({
+    from: new Color(0x6ff2ff),
+    to: new Color(0x2f7dff),
+    speedMin: 3.0,
+    speedMax: 6.5,
+    lifeMin: 0.25,
+    lifeMax: 0.5,
+    size0: 0.24,
+    size1: 0,
+    gravityY: 0.5,
+    spreadDeg: 55,
+    brightness: 2.2,
+    drag: 3.0,
+});
+const puffBurst = makeBurst({
+    from: new Color(0xffffff),
+    to: new Color(0xd9ecff),
+    speedMin: 0.9,
+    speedMax: 2.4,
+    lifeMin: 0.3,
+    lifeMax: 0.55,
+    size0: 0.26,
+    size1: 0.05,
+    gravityY: 0.6,
+    spreadDeg: 75,
+    brightness: 1.0,
+    drag: 2.4,
+});
+const respawnBurst = makeBurst({
+    from: new Color(0xbfe8ff),
+    to: new Color(0xffffff),
+    speedMin: 1.5,
+    speedMax: 4.0,
+    lifeMin: 0.4,
+    lifeMax: 0.8,
+    size0: 0.34,
+    size1: 0,
+    gravityY: 1.0,
+    spreadDeg: 180,
+    brightness: 1.6,
+    drag: 2.6,
+});
+const confettiGold = makeBurst({
+    from: new Color(0xffd54f),
+    to: new Color(0xfff6c9),
+    speedMin: 4.5,
+    speedMax: 8.5,
+    lifeMin: 1.2,
+    lifeMax: 2.2,
+    size0: 0.24,
+    size1: 0.05,
+    gravityY: -5.5,
+    spreadDeg: 62,
+    brightness: 2.0,
+    drag: 1.1,
+});
+const confettiCoral = makeBurst({
+    from: new Color(0xff7a59),
+    to: new Color(0xffd0c2),
+    speedMin: 4.5,
+    speedMax: 8.5,
+    lifeMin: 1.2,
+    lifeMax: 2.2,
+    size0: 0.22,
+    size1: 0.05,
+    gravityY: -5.5,
+    spreadDeg: 62,
+    brightness: 1.5,
+    drag: 1.1,
+});
+const confettiTeal = makeBurst({
+    from: new Color(0x4fe3f5),
+    to: new Color(0xd5fbff),
+    speedMin: 4.5,
+    speedMax: 8.5,
+    lifeMin: 1.2,
+    lifeMax: 2.2,
+    size0: 0.22,
+    size1: 0.05,
+    gravityY: -5.5,
+    spreadDeg: 62,
+    brightness: 1.5,
+    drag: 1.1,
+});
+const bumperBurst = makeBurst({
+    from: new Color(0xff9a54),
+    to: new Color(0xfff0b8),
+    speedMin: 2.4,
+    speedMax: 5.2,
+    lifeMin: 0.22,
+    lifeMax: 0.45,
+    size0: 0.22,
+    size1: 0,
+    gravityY: -2.0,
+    spreadDeg: 180,
+    brightness: 2.2,
+    drag: 3.0,
+});
+const springBurst = makeBurst({
+    from: new Color(0x52ffca),
+    to: new Color(0xffffff),
+    speedMin: 2.2,
+    speedMax: 4.8,
+    lifeMin: 0.28,
+    lifeMax: 0.55,
+    size0: 0.24,
+    size1: 0,
+    gravityY: 1.5,
+    spreadDeg: 60,
+    brightness: 2.1,
+    drag: 2.2,
+});
+
+// Continuous sparkle trail behind the marble at speed.
+const trailEmitter = new ParticleEmitter();
+trailEmitter.name = "marbleTrail";
+trailEmitter.texture = soft as Texture;
+trailEmitter.enabled = true;
+trailEmitter.rate = 0;
+trailEmitter.lifetime = new NumberRange(0.1, 0.2);
+trailEmitter.speed = new NumberRange(0.1, 0.6);
+trailEmitter.size = new NumberSequence(0.11, 0);
+trailEmitter.color = new ColorSequence(new Color(0x9fe8ff), new Color(0xffffff));
+trailEmitter.transparency = new NumberSequence(0, 1);
+trailEmitter.spreadAngle = new Vector2(180, 180);
+trailEmitter.emissionDirection = NormalId.Top;
+trailEmitter.orientation = ParticleOrientation.FacingCamera;
+trailEmitter.shape = "Sphere";
+trailEmitter.shapePartial = 0.3;
+trailEmitter.acceleration = new Vector3(0, 0.5, 0);
+trailEmitter.lightEmission = 0.9;
+trailEmitter.brightness = 1.15;
+trailEmitter.velocityInheritance = 0;
+marbleRoot.add(trailEmitter);
+
+function burstAt(emitter: ParticleEmitter, x: number, y: number, z: number, count: number, velocity?: Vector3): void {
+    const pos = new Vector3(x, y, z);
+    if (velocity === undefined) {
+        emitter.emit(count, { position: pos });
+    } else {
+        emitter.emit(count, { position: pos, velocity });
+    }
+}
+
+export function jumpFx(x: number, y: number, z: number): void {
+    burstAt(puffBurst, x, y - 0.18, z, 8);
+}
+
+export function landFx(x: number, y: number, z: number, strength: number): void {
+    burstAt(puffBurst, x, y + 0.04, z, Math.round(6 + strength * 10));
+}
+
+export function boostFx(): void {
+    const p = marbleRoot.position;
+    burstAt(boostBurst, p.x, p.y - 0.05, p.z, 18);
+}
+
+export function hitBumperFx(index: number): void {
+    const v = bumperVisuals[index];
+    if (v === undefined) {
+        return;
+    }
+    v.pop = 1;
+    burstAt(bumperBurst, v.root.position.x, v.root.position.y + 0.2, v.root.position.z, 14);
+}
+
+export function triggerJumpPadFx(index: number): void {
+    const v = jumpPadVisuals[index];
+    const jp = currentCourse().jumpPads[index];
+    if (v === undefined || jp === undefined) {
+        return;
+    }
+    v.pop = 1;
+    burstAt(springBurst, jp.x, jp.y + 0.08, jp.z, 16, new Vector3(0, 2.0, 0));
+}
+
+export function hitSweeperFx(x: number, y: number, z: number): void {
+    burstAt(bumperBurst, x, y, z, 12);
+}
+
+/** Writes the live world-space centre of a sweeper's pendulum paddle into out and returns its angular velocity. */
+export function getSweeperPaddle(index: number, out: Vector3): number {
+    const v = sweeperVisuals[index];
+    if (v === undefined || v.paddle === undefined) {
+        out.set(0, -999, 0);
+        return 0;
+    }
+    v.paddle.updateMatrixWorld(true);
+    v.paddle.getWorldPosition(out);
+    // swPaddle's mesh origin sits on its bottom face (height 0.26 m), so lift to its centre.
+    out.y += 0.13;
+    return v.angVel;
+}
+
+export function respawnFx(arc: number): void {
+    const p = trackPoint(currentCourse(), arc, 0, 0.5);
+    burstAt(respawnBurst, p.x, p.y, p.z, 20);
+}
+
+export function checkpointFx(index: number): void {
+    const v = checkpointVisuals[index - 1];
+    if (v === undefined) {
+        return;
+    }
+    v.passed = true;
+    v.flash = 1;
+    const cp = currentCourse().checkpoints[index - 1];
+    if (cp !== undefined) {
+        const p = trackPoint(currentCourse(), cp.s, 0, 1.2);
+        burstAt(starBurst, p.x, p.y, p.z, 14);
+    }
+}
+
+export function finishFx(): void {
+    const c = currentCourse();
+    const p = trackPoint(c, c.finishS, 0, 2.3);
+    const up = new Vector3(0, 2.2, 0);
+    burstAt(confettiGold, p.x, p.y, p.z, 46, up);
+    burstAt(confettiCoral, p.x - 0.5, p.y, p.z, 40, up);
+    burstAt(confettiTeal, p.x + 0.5, p.y, p.z, 40, up);
+}
+
+export function resetFeatures(): void {
+    for (let i = 0; i < starVisuals.length; i += 1) {
+        const v = starVisuals[i]!;
+        v.taken = false;
+        v.root.visible = true;
+        v.spinner.scale.setScalar(1);
+    }
+    for (const cp of checkpointVisuals) {
+        cp.passed = false;
+        cp.flash = 0;
+        cp.lanternMat.color.set(0x37485c);
+        cp.lanternMat.emissive.set(0x000000);
+        cp.lanternMat.emissiveIntensity = 0;
+    }
+    for (const bm of bumperVisuals) {
+        bm.pop = 0;
+        bm.root.scale.setScalar(1);
+    }
+    for (const jp of jumpPadVisuals) {
+        jp.pop = 0;
+        if (jp.disc !== undefined) {
+            jp.disc.position.y = 0;
+        }
+    }
+    for (const sw of sweeperVisuals) {
+        sw.flash = 0;
+    }
+}
+
+let spinTime = 0;
+
+// Build initial props for the default course.
+rebuildCourseFeatures();
+
+/** Per-frame animation for stars, chevrons, lanterns, obstacles and the marble's speed trail. */
+export function updateFeatures(dt: number, speed: number, grounded: boolean): void {
+    spinTime += dt;
+    trailEmitter.rate = grounded && speed > 4.5 ? Math.min(30, (speed - 4.5) * 5) : 0;
+    for (let i = 0; i < starVisuals.length; i += 1) {
+        const v = starVisuals[i]!;
+        if (v.taken) {
+            continue;
+        }
+        v.spinner.rotation.y = spinTime * 2.1 + i * 0.7;
+        v.spinner.position.y = Math.sin(spinTime * 2.4 + i * 1.3) * 0.07;
+    }
+    chevronMat.emissiveIntensity = 1.55 + 0.75 * Math.sin(spinTime * 7.5);
+    springMat.emissiveIntensity = 1.15 + 0.45 * Math.sin(spinTime * 5.2);
+    for (const bm of bumperVisuals) {
+        if (bm.pop > 0) {
+            bm.pop = Math.max(0, bm.pop - dt * 5.0);
+            const k = Math.sin(bm.pop * Math.PI);
+            bm.root.scale.set(1 + k * 0.28, 1 - k * 0.14, 1 + k * 0.28);
+        }
+    }
+    for (const jp of jumpPadVisuals) {
+        if (jp.pop > 0) {
+            jp.pop = Math.max(0, jp.pop - dt * 3.8);
+            if (jp.disc !== undefined) {
+                jp.disc.position.y = Math.sin(jp.pop * Math.PI) * 0.12;
+            }
+        }
+    }
+    for (const sw of sweeperVisuals) {
+        sw.angle = Math.sin(spinTime * sw.speed + sw.phase) * sw.maxAngleRad;
+        sw.angVel = Math.cos(spinTime * sw.speed + sw.phase) * sw.maxAngleRad * sw.speed;
+        if (sw.pivot !== undefined) {
+            sw.pivot.rotation.x = sw.angle;
+            sw.pivot.updateMatrixWorld(true);
+        }
+    }
+    for (const cp of checkpointVisuals) {
+        if (cp.passed) {
+            if (cp.flash > 0) {
+                cp.flash = Math.max(0, cp.flash - dt * 1.8);
+            }
+            const pulse = 1.9 + 0.5 * Math.sin(spinTime * 5.0) + cp.flash * 3.5;
+            cp.lanternMat.color.set(0xffd76a);
+            cp.lanternMat.emissive.set(0xffb020);
+            cp.lanternMat.emissiveIntensity = pulse;
+        }
+    }
+}

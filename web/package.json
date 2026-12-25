@@ -1,0 +1,22 @@
+{
+  "name": "skyrail-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "sync-assets": "node scripts/sync-assets.mjs && node scripts/make-icons.mjs",
+    "dev": "pnpm run sync-assets && vite",
+    "build": "pnpm run sync-assets && tsc --noEmit && vite build",
+    "preview": "vite preview --port 4188",
+    "deploy:cf": "pnpm run build && wrangler pages deploy dist --project-name skyrail"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.14.0",
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}

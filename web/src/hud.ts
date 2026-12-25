@@ -1,0 +1,323 @@
+import "./hud.css";
+import { game, MedalKind } from "../../src/game/state";
+import { COURSES, currentCourse } from "../../src/track/course";
+import { getMarbleSkin, MARBLE_SKINS } from "./marble";
+import { drive, isTouchDevice, onTouchDetected, touchState } from "./input";
+
+export const hudActions = {
+  onStart: () => {},
+  onRestart: () => {},
+  onTitle: () => {},
+  onResume: () => {},
+  onRespawn: () => {},
+  onTogglePause: () => {},
+  onToggleMute: () => {},
+  onSelectCourse: (_id: string) => {},
+  onNextCourse: () => {},
+  onSelectSkin: (_id: string) => {},
+  getCourseMedal: (_id: string): MedalKind => "none",
+};
+
+const MAX_STARS = 5;
+const root = document.createElement("div");
+root.id = "hud";
+root.className = isTouchDevice ? "phase-title has-touch" : "phase-title";
+
+const pips = (prefix: string, cls: string) => Array.from({ length: MAX_STARS }, (_, i) => `<span class="pip ${cls}" id="${prefix}${i}"></span>`).join("");
+const coursePills = COURSES.map((c) => `<button class="track-pill" id="track-${c.id}"><span class="track-dot" id="dot-${c.id}"></span>${c.title}</button>`).join("");
+const skinSwatches = MARBLE_SKINS.map((sk) => `<button class="skin-swatch" id="skin-${sk.id}" title="${sk.name}" style="background:${sk.swatch};"></button>`).join("");
+
+root.innerHTML = `
+  <div class="hud-progress"><div class="hud-progress-fill" id="hud-progress-fill"></div></div>
+  <div class="hud-top-left">
+    <div class="hud-time" id="hud-time">0:00.00</div>
+    <div class="hud-stars">${pips("pip-", "")}</div>
+  </div>
+  <div class="hud-top-right">
+    <div class="hud-best">BEST <span id="hud-best-value">—</span></div>
+    <div class="hud-mini-actions">
+      <button class="mini-btn" id="btn-hud-reset">R</button>
+      <button class="mini-btn" id="btn-hud-pause">II</button>
+    </div>
+  </div>
+  <div class="hud-speed" id="hud-speed">
+    <div class="hud-speed-row"><span class="hud-speed-value" id="hud-speed-value">0.0</span><span class="hud-speed-unit">M/S</span></div>
+    <div class="hud-speed-track"><div class="hud-speed-fill" id="hud-speed-fill"></div></div>
+  </div>
+  <div class="touch-controls">
+    <div class="touch-left">
+      <button class="touch-btn" id="t-left">◀</button>
+      <button class="touch-btn" id="t-right">▶</button>
+    </div>
+    <div class="touch-right">
+      <button class="touch-btn brake" id="t-brake">BRAKE</button>
+      <button class="touch-btn jump" id="t-jump">JUMP</button>
+    </div>
+  </div>
+  <div class="hud-toast" id="hud-toast"></div>
+  <div class="hud-countdown" id="hud-countdown"></div>
+  <div class="hud-veil" id="hud-veil"></div>
+  <div class="screen" id="screen-title">
+    <div class="title-kicker">MARBLE RUN</div>
+    <h1 class="title-main" id="title-main">SKYRAIL</h1>
+    <div class="title-sub" id="title-sub">Marble run above the clouds</div>
+    <div class="track-select">${coursePills}</div>
+    <div class="skin-select">${skinSwatches}</div>
+    <button class="btn btn-primary" id="btn-start">Start Run</button>
+    <div class="title-meta" id="title-best">NO BEST TIME YET</div>
+    <div class="title-hint">WASD / ARROWS — ROLL · SPACE — JUMP · R — RESET · ESC — PAUSE · M — MUTE</div>
+  </div>
+  <div class="screen" id="screen-pause">
+    <div class="pause-title">PAUSED</div>
+    <div class="result-buttons">
+      <button class="btn btn-primary" id="btn-resume">Resume</button>
+      <button class="btn btn-ghost" id="btn-pause-restart">Restart</button>
+      <button class="btn btn-ghost" id="btn-pause-title">Title</button>
+    </div>
+    <button class="mute-pill" id="btn-mute">SOUND ON</button>
+  </div>
+  <div class="screen" id="screen-results">
+    <div class="result-medal" id="result-medal">FINISHED</div>
+    <div class="result-time" id="result-time">0:00.00</div>
+    <div class="result-meta" id="result-meta">BEST —</div>
+    <div class="result-stars-label">STARS</div>
+    <div class="result-stars">${pips("rpip-", "big")}</div>
+    <div class="result-buttons">
+      <button class="btn btn-primary" id="btn-again">Race Again</button>
+      <button class="btn btn-ghost" id="btn-next">Next Course</button>
+      <button class="btn btn-ghost" id="btn-title">Title</button>
+    </div>
+  </div>
+  <div class="screen" id="screen-loading">
+    <div class="load-title">SKYRAIL</div>
+    <div class="load-sub" id="load-status">Initializing physics...</div>
+  </div>
+`;
+document.body.appendChild(root);
+
+const $ = (id: string) => document.getElementById(id)!;
+const timeEl = $("hud-time");
+const bestEl = $("hud-best-value");
+const speedEl = $("hud-speed");
+const speedValEl = $("hud-speed-value");
+const speedFillEl = $("hud-speed-fill");
+const progressFillEl = $("hud-progress-fill");
+const toastEl = $("hud-toast");
+const countdownEl = $("hud-countdown");
+const veilEl = $("hud-veil");
+const titleScreen = $("screen-title");
+const pauseScreen = $("screen-pause");
+const resultsScreen = $("screen-results");
+const loadingScreen = $("screen-loading");
+const loadStatusEl = $("load-status");
+const titleMainEl = $("title-main");
+const titleSubEl = $("title-sub");
+const titleBestEl = $("title-best");
+const resultMedalEl = $("result-medal");
+const resultTimeEl = $("result-time");
+const resultMetaEl = $("result-meta");
+const btnNext = $("btn-next");
+const btnMute = $("btn-mute");
+
+const hudPips = Array.from({ length: MAX_STARS }, (_, i) => $(`pip-${i}`));
+const resultPips = Array.from({ length: MAX_STARS }, (_, i) => $(`rpip-${i}`));
+
+function formatTime(t: number): string {
+  const safe = Math.max(0, t);
+  const m = Math.floor(safe / 60);
+  const s = safe - m * 60;
+  return `${m}:${String(Math.floor(s)).padStart(2, "0")}.${String(Math.floor((s - Math.floor(s)) * 100)).padStart(2, "0")}`;
+}
+
+function bindHold(el: HTMLElement, onChange: (down: boolean) => void): void {
+  const down = (e: PointerEvent) => {
+    e.preventDefault();
+    el.classList.add("pressed");
+    el.setPointerCapture?.(e.pointerId);
+    onChange(true);
+  };
+  const up = (e: Event) => {
+    if (e.cancelable) e.preventDefault();
+    el.classList.remove("pressed");
+    onChange(false);
+  };
+  el.addEventListener("pointerdown", down);
+  el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", up);
+  el.addEventListener("lostpointercapture", up);
+}
+
+onTouchDetected(() => {
+  root.className = isTouchDevice ? `phase-${game.phase} has-touch` : `phase-${game.phase}`;
+});
+
+bindHold($("t-left"), (d) => { touchState.left = d; });
+bindHold($("t-right"), (d) => { touchState.right = d; });
+bindHold($("t-brake"), (d) => { touchState.brake = d; });
+bindHold($("t-jump"), (d) => { if (d) drive.jumpPressed = true; });
+
+for (const c of COURSES) {
+  $(`track-${c.id}`).addEventListener("click", () => hudActions.onSelectCourse(c.id));
+}
+for (const sk of MARBLE_SKINS) {
+  $(`skin-${sk.id}`).addEventListener("click", () => hudActions.onSelectSkin(sk.id));
+}
+$("btn-start").addEventListener("click", () => hudActions.onStart());
+$("btn-again").addEventListener("click", () => hudActions.onRestart());
+$("btn-next").addEventListener("click", () => hudActions.onNextCourse());
+$("btn-title").addEventListener("click", () => hudActions.onTitle());
+$("btn-resume").addEventListener("click", () => hudActions.onResume());
+$("btn-pause-restart").addEventListener("click", () => hudActions.onRestart());
+$("btn-pause-title").addEventListener("click", () => hudActions.onTitle());
+$("btn-mute").addEventListener("click", () => hudActions.onToggleMute());
+$("btn-hud-reset").addEventListener("click", () => hudActions.onRespawn());
+$("btn-hud-pause").addEventListener("click", () => hudActions.onTogglePause());
+
+export function setLoadStatus(text: string): void {
+  loadStatusEl.textContent = text;
+}
+export function hideLoading(): void {
+  loadingScreen.classList.add("hidden");
+}
+
+let lastPhase = "";
+let lastStars = -1;
+let lastStarsTotal = -1;
+let lastTimer = "";
+let lastBest = "";
+let lastSpeed = "";
+let lastBoost = false;
+let lastProg = "";
+
+export function refreshSkinSelection(): void {
+  const cur = getMarbleSkin();
+  for (const sk of MARBLE_SKINS) {
+    $(`skin-${sk.id}`).className = sk.id === cur ? "skin-swatch active" : "skin-swatch";
+  }
+}
+
+export function refreshTrackSelection(): void {
+  const c = currentCourse();
+  titleMainEl.textContent = c.title.toUpperCase();
+  titleMainEl.style.textShadow = `0 0.32rem 0 ${c.mood.titleAccent}, 0 0.42rem 0.9rem rgba(6, 30, 70, 0.55)`;
+  titleSubEl.textContent = c.subtitle;
+  titleBestEl.textContent = game.bestTime > 0 ? `BEST TIME  ${formatTime(game.bestTime)}` : "NO BEST TIME YET";
+  for (const item of COURSES) {
+    $(`track-${item.id}`).className = item.id === c.id ? "track-pill active" : "track-pill";
+    const m = hudActions.getCourseMedal(item.id);
+    $(`dot-${item.id}`).className = m === "none" ? "track-dot" : `track-dot ${m}`;
+  }
+  const idx = COURSES.findIndex((item) => item.id === c.id);
+  const next = COURSES[(idx + 1) % COURSES.length];
+  btnNext.textContent = idx === COURSES.length - 1 ? "First Course" : `Next: ${next.title}`;
+  refreshSkinSelection();
+  lastStars = -1;
+  lastBest = "";
+}
+
+export function refreshMute(): void {
+  btnMute.textContent = game.muted ? "SOUND OFF" : "SOUND ON";
+  btnMute.className = game.muted ? "mute-pill muted" : "mute-pill";
+}
+
+export function showTitle(): void {
+  refreshTrackSelection();
+  pauseScreen.classList.remove("visible");
+  resultsScreen.classList.remove("visible");
+  titleScreen.classList.add("visible");
+}
+export function hideScreens(): void {
+  titleScreen.classList.remove("visible");
+  pauseScreen.classList.remove("visible");
+  resultsScreen.classList.remove("visible");
+}
+export function showPause(): void { refreshMute(); pauseScreen.classList.add("visible"); }
+export function hidePause(): void { pauseScreen.classList.remove("visible"); }
+
+export function showCountdown(text: string): void {
+  countdownEl.textContent = text;
+  countdownEl.className = text === "GO!" ? "hud-countdown go" : "hud-countdown";
+  countdownEl.animate(
+    [{ opacity: 0, transform: "scale(1.7)" }, { opacity: 1, transform: "scale(1)", offset: 0.16 }, { opacity: 1, transform: "scale(1)", offset: 0.72 }, { opacity: 0, transform: "scale(0.84)" }],
+    { duration: 760, easing: "ease-out" },
+  );
+}
+
+export function toast(text: string, kind: string): void {
+  toastEl.textContent = text;
+  toastEl.className = `hud-toast ${kind}`;
+  toastEl.animate(
+    [{ opacity: 0, transform: "translateY(0.8rem) scale(0.92)" }, { opacity: 1, transform: "translateY(0) scale(1)", offset: 0.14 }, { opacity: 1, transform: "translateY(0) scale(1)", offset: 0.7 }, { opacity: 0, transform: "translateY(-0.5rem)" }],
+    { duration: 1550, easing: "ease-out" },
+  );
+}
+
+export function toastSplit(label: string, deltaText: string, cls: "ahead" | "behind"): void {
+  toastEl.innerHTML = `${label}<span class="split-delta ${cls}">${deltaText}</span>`;
+  toastEl.className = "hud-toast good";
+  toastEl.animate(
+    [{ opacity: 0, transform: "translateY(0.8rem) scale(0.92)" }, { opacity: 1, transform: "translateY(0) scale(1)", offset: 0.14 }, { opacity: 1, transform: "translateY(0) scale(1)", offset: 0.7 }, { opacity: 0, transform: "translateY(-0.5rem)" }],
+    { duration: 1750, easing: "ease-out" },
+  );
+}
+
+export function clearToast(): void { toastEl.textContent = ""; toastEl.style.opacity = "0"; }
+export function flashVeil(): void { veilEl.animate([{ opacity: 0 }, { opacity: 1, offset: 0.22 }, { opacity: 0 }], { duration: 480, easing: "ease-out" }); }
+
+export function showResults(): void {
+  const m = game.medal;
+  resultMedalEl.textContent = m === "none" ? "FINISHED" : `${m.toUpperCase()} MEDAL`;
+  resultMedalEl.className = m === "none" ? "result-medal" : `result-medal ${m}`;
+  resultTimeEl.textContent = formatTime(game.finalTime);
+  if (game.newBest) {
+    resultMetaEl.textContent = "NEW BEST TIME!";
+    resultMetaEl.className = "result-meta new";
+  } else if (game.bestTime > 0) {
+    resultMetaEl.textContent = `BEST ${formatTime(game.bestTime)}  (+${(game.finalTime - game.bestTime).toFixed(2)}s)`;
+    resultMetaEl.className = "result-meta";
+  } else {
+    resultMetaEl.textContent = "BEST —";
+    resultMetaEl.className = "result-meta";
+  }
+  const total = currentCourse().stars.length;
+  for (let i = 0; i < resultPips.length; i += 1) {
+    resultPips[i].style.display = i < total ? "inline-block" : "none";
+    resultPips[i].className = i < game.stars ? "pip big on" : "pip big";
+  }
+  clearToast();
+  refreshTrackSelection();
+  titleScreen.classList.remove("visible");
+  resultsScreen.classList.add("visible");
+}
+
+export function syncHud(): void {
+  if (game.phase !== lastPhase) {
+    lastPhase = game.phase;
+    root.className = isTouchDevice ? `phase-${game.phase} has-touch` : `phase-${game.phase}`;
+  }
+  const shown = game.phase === "finished" ? game.finalTime : game.time;
+  const tt = formatTime(shown);
+  if (tt !== lastTimer) { lastTimer = tt; timeEl.textContent = tt; }
+  const bt = game.bestTime > 0 ? formatTime(game.bestTime) : "—";
+  if (bt !== lastBest) { lastBest = bt; bestEl.textContent = bt; }
+  if (game.stars !== lastStars || game.starsTotal !== lastStarsTotal) {
+    lastStars = game.stars;
+    lastStarsTotal = game.starsTotal;
+    for (let i = 0; i < hudPips.length; i += 1) {
+      hudPips[i].style.display = i < game.starsTotal ? "inline-block" : "none";
+      hudPips[i].className = i < game.stars ? "pip on" : "pip";
+    }
+  }
+  const sp = game.speed.toFixed(1);
+  if (sp !== lastSpeed) {
+    lastSpeed = sp;
+    speedValEl.textContent = sp;
+    speedFillEl.style.width = `${Math.min(100, (game.speed / 15) * 100).toFixed(1)}%`;
+  }
+  if (game.boosting !== lastBoost) {
+    lastBoost = game.boosting;
+    speedEl.className = game.boosting ? "hud-speed boost" : "hud-speed";
+  }
+  const pr = `${(game.progress * 100).toFixed(1)}%`;
+  if (pr !== lastProg) { lastProg = pr; progressFillEl.style.width = pr; }
+}
