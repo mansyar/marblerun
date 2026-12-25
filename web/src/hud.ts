@@ -30,10 +30,14 @@ root.id = "hud";
 root.className = isTouchDevice ? "phase-title has-touch" : "phase-title";
 
 const pips = (prefix: string, cls: string) => Array.from({ length: MAX_STARS }, (_, i) => `<span class="pip ${cls}" id="${prefix}${i}"></span>`).join("");
-const coursePills = COURSES.map((c) => `<button class="track-pill" id="track-${c.id}"><span class="track-dot" id="dot-${c.id}"></span>${c.title}</button>`).join("");
+const coursePills = COURSES.map((c) => `<button class="track-pill" id="track-${c.id}"><span class="track-dot" id="dot-${c.id}"></span><span>${c.title}</span></button>`).join("");
 const modePills = GAME_MODES.map((m) => `<button class="mode-pill" id="mode-${m.id}" title="${m.shortHint}">${m.label}</button>`).join("");
-const skinSwatches = MARBLE_SKINS.map((sk) => `<button class="skin-swatch" id="skin-${sk.id}" title="${sk.name}" style="background:${sk.swatch};"></button>`).join("");
-const trailSwatches = TRAIL_STYLES.map((tr) => `<button class="trail-swatch" id="trail-${tr.id}" title="${tr.name}" style="background:${tr.swatch};"></button>`).join("");
+const skinSwatches = MARBLE_SKINS.map(
+  (sk) => `<button class="cos-card" id="skin-${sk.id}"><span class="cos-dot" style="background:${sk.swatch};"></span><span class="cos-name">${sk.name}</span><span class="cos-lock" id="skin-lock-${sk.id}"></span></button>`,
+).join("");
+const trailSwatches = TRAIL_STYLES.map(
+  (tr) => `<button class="cos-card trail" id="trail-${tr.id}"><span class="cos-bar" style="background:${tr.swatch};"></span><span class="cos-name">${tr.name}</span><span class="cos-lock" id="trail-lock-${tr.id}"></span></button>`,
+).join("");
 
 root.innerHTML = `
   <div class="hud-speedlines" id="hud-speedlines"></div>
@@ -70,20 +74,65 @@ root.innerHTML = `
   <div class="hud-countdown" id="hud-countdown"></div>
   <div class="hud-veil" id="hud-veil"></div>
   <div class="screen" id="screen-title">
-    <div class="title-kicker">MARBLE RUN</div>
-    <h1 class="title-main" id="title-main">SKYRAIL</h1>
-    <div class="title-sub" id="title-sub">Marble run above the clouds</div>
-    <div class="track-select">${coursePills}</div>
-    <div class="mode-select">${modePills}</div>
-    <div class="cosmetics-row">
-      <div class="skin-select">${skinSwatches}</div>
-      <div class="trail-select">${trailSwatches}</div>
+    <div class="title-hero">
+      <h1 class="title-main" id="title-main">SKYRAIL</h1>
+      <div class="title-sub" id="title-sub">Marble run above the clouds</div>
     </div>
-    <button class="btn btn-primary" id="btn-start">Start Run</button>
-    <div class="title-meta" id="title-best">NO BEST TIME YET</div>
-    <div class="progress-summary" id="progress-summary"></div>
-    <button class="install-btn" id="btn-install">INSTALL APP</button>
-    <div class="title-hint">WASD / ARROWS — ROLL · SPACE — JUMP · R — RESET · ESC — PAUSE · M — MUTE</div>
+    <div class="title-dock">
+      <button class="dock-btn" id="btn-open-tracks">
+        <span class="dock-dot" id="dock-course-dot"></span>
+        <span class="dock-text">
+          <span class="dock-label">TRACK</span>
+          <span class="dock-value" id="dock-track-value">SKYRAIL · CLASSIC</span>
+        </span>
+      </button>
+      <div class="dock-center">
+        <button class="btn btn-primary" id="btn-start">Start Run</button>
+        <div class="title-meta-row">
+          <span id="title-best">BEST —</span>
+          <span class="meta-sep">·</span>
+          <span id="progress-summary">MEDALS 0/4</span>
+        </div>
+        <button class="install-btn" id="btn-install">INSTALL APP</button>
+      </div>
+      <button class="dock-btn right" id="btn-open-garage">
+        <span class="dock-text align-right">
+          <span class="dock-label">GARAGE</span>
+          <span class="dock-value" id="dock-garage-value">COBALT</span>
+        </span>
+        <span class="dock-marble-wrap">
+          <span class="dock-skin" id="dock-skin-dot"></span>
+          <span class="dock-trail" id="dock-trail-dot"></span>
+        </span>
+      </button>
+    </div>
+  </div>
+  <div class="sheet-backdrop" id="sheet-tracks">
+    <div class="sheet-card">
+      <div class="sheet-section">
+        <div class="sheet-label">COURSE</div>
+        <div class="track-select">${coursePills}</div>
+      </div>
+      <div class="sheet-section">
+        <div class="sheet-label">MODE</div>
+        <div class="mode-select">${modePills}</div>
+        <div class="sheet-hint" id="mode-hint">Fastest time wins</div>
+      </div>
+      <button class="btn btn-primary sheet-done" id="btn-close-tracks">Done</button>
+    </div>
+  </div>
+  <div class="sheet-backdrop" id="sheet-garage">
+    <div class="sheet-card">
+      <div class="sheet-section">
+        <div class="sheet-label">MARBLE</div>
+        <div class="cos-grid">${skinSwatches}</div>
+      </div>
+      <div class="sheet-section">
+        <div class="sheet-label">TRAIL</div>
+        <div class="cos-grid trails">${trailSwatches}</div>
+      </div>
+      <button class="btn btn-primary sheet-done" id="btn-close-garage">Done</button>
+    </div>
   </div>
   <div class="screen" id="screen-pause">
     <div class="pause-title">PAUSED</div>
@@ -137,6 +186,14 @@ const titleMainEl = $("title-main");
 const titleSubEl = $("title-sub");
 const titleBestEl = $("title-best");
 const progressSummaryEl = $("progress-summary");
+const sheetTracks = $("sheet-tracks");
+const sheetGarage = $("sheet-garage");
+const dockTrackVal = $("dock-track-value");
+const dockCourseDot = $("dock-course-dot");
+const dockGarageVal = $("dock-garage-value");
+const dockSkinDot = $("dock-skin-dot");
+const dockTrailDot = $("dock-trail-dot");
+const modeHintEl = $("mode-hint");
 const resultMedalEl = $("result-medal");
 const resultTimeEl = $("result-time");
 const resultMetaEl = $("result-meta");
@@ -259,7 +316,20 @@ for (const sk of MARBLE_SKINS) {
 for (const tr of TRAIL_STYLES) {
   $(`trail-${tr.id}`).addEventListener("click", () => hudActions.onSelectTrail(tr.id));
 }
-$("btn-start").addEventListener("click", () => hudActions.onStart());
+function closeSheets(): void {
+  sheetTracks.classList.remove("visible");
+  sheetGarage.classList.remove("visible");
+}
+
+$("btn-open-tracks").addEventListener("click", () => { haptics.tap(); sheetGarage.classList.remove("visible"); sheetTracks.classList.add("visible"); });
+$("btn-open-garage").addEventListener("click", () => { haptics.tap(); refreshSkinSelection(); sheetTracks.classList.remove("visible"); sheetGarage.classList.add("visible"); });
+$("btn-close-tracks").addEventListener("click", () => { haptics.tap(); closeSheets(); });
+$("btn-close-garage").addEventListener("click", () => { haptics.tap(); closeSheets(); });
+sheetTracks.addEventListener("click", (e) => { if (e.target === sheetTracks) closeSheets(); });
+sheetGarage.addEventListener("click", (e) => { if (e.target === sheetGarage) closeSheets(); });
+window.addEventListener("keydown", (e) => { if (e.code === "Escape" && (sheetTracks.classList.contains("visible") || sheetGarage.classList.contains("visible"))) closeSheets(); });
+
+$("btn-start").addEventListener("click", () => { closeSheets(); hudActions.onStart(); });
 $("btn-again").addEventListener("click", () => hudActions.onRestart());
 $("btn-next").addEventListener("click", () => hudActions.onNextCourse());
 $("btn-title").addEventListener("click", () => hudActions.onTitle());
@@ -293,21 +363,25 @@ let lastProg = "";
 
 export function refreshSkinSelection(): void {
   const cur = getMarbleSkin();
-  const curTrail = getActiveTrail().id;
+  const curSkinDef = MARBLE_SKINS.find((sk) => sk.id === cur) ?? MARBLE_SKINS[0];
+  const curTrail = getActiveTrail();
   const stats = getProgressStats();
   for (const sk of MARBLE_SKINS) {
     const check = isSkinUnlocked(sk.id, stats);
     const el = $(`skin-${sk.id}`);
-    el.className = `skin-swatch${sk.id === cur ? " active" : ""}${check.unlocked ? "" : " locked"}`;
-    el.title = check.unlocked ? sk.name : `${sk.name} — Unlock: ${check.reason}`;
+    el.className = `cos-card${sk.id === cur ? " active" : ""}${check.unlocked ? "" : " locked"}`;
+    $(`skin-lock-${sk.id}`).textContent = check.unlocked ? "" : check.reason;
   }
   for (const tr of TRAIL_STYLES) {
     const unlocked = tr.isUnlocked(stats);
     const el = $(`trail-${tr.id}`);
-    el.className = `trail-swatch${tr.id === curTrail ? " active" : ""}${unlocked ? "" : " locked"}`;
-    el.title = unlocked ? `${tr.name} trail` : `${tr.name} trail — Unlock: ${tr.unlockLabel ?? "Locked"}`;
+    el.className = `cos-card trail${tr.id === curTrail.id ? " active" : ""}${unlocked ? "" : " locked"}`;
+    $(`trail-lock-${tr.id}`).textContent = unlocked ? "" : tr.unlockLabel ?? "Locked";
   }
-  progressSummaryEl.textContent = `MEDALS ${stats.medals}/${COURSES.length} · STARS ${stats.totalStars}/${stats.maxPossibleStars}`;
+  dockGarageVal.textContent = curSkinDef.name.toUpperCase();
+  dockSkinDot.style.background = curSkinDef.swatch;
+  dockTrailDot.style.background = curTrail.swatch;
+  progressSummaryEl.textContent = `MEDALS ${stats.medals}/${COURSES.length} · ★ ${stats.totalStars}/${stats.maxPossibleStars}`;
 }
 
 export function refreshTrackSelection(): void {
@@ -317,7 +391,11 @@ export function refreshTrackSelection(): void {
   titleMainEl.textContent = c.title.toUpperCase();
   titleMainEl.style.textShadow = `0 0.32rem 0 ${c.mood.titleAccent}, 0 0.42rem 0.9rem rgba(6, 30, 70, 0.55)`;
   titleSubEl.textContent = mode === "classic" ? c.subtitle : `${modeDef.label} — ${modeDef.shortHint}`;
-  titleBestEl.textContent = game.bestTime > 0 ? `BEST TIME  ${formatTime(game.bestTime)}` : "NO BEST TIME YET";
+  modeHintEl.textContent = modeDef.shortHint;
+  titleBestEl.textContent = game.bestTime > 0 ? `BEST ${formatTime(game.bestTime)}` : "BEST —";
+  dockTrackVal.textContent = mode === "classic" ? c.title.toUpperCase() : `${c.title.toUpperCase()} · ${modeDef.label.toUpperCase()}`;
+  const activeMedal = hudActions.getCourseMedal(c.id);
+  dockCourseDot.className = activeMedal === "none" ? "dock-dot" : `dock-dot ${activeMedal}`;
   for (const item of COURSES) {
     $(`track-${item.id}`).className = item.id === c.id ? "track-pill active" : "track-pill";
     const m = hudActions.getCourseMedal(item.id);
@@ -354,12 +432,14 @@ export function refreshMute(): void {
 }
 
 export function showTitle(): void {
+  closeSheets();
   refreshTrackSelection();
   pauseScreen.classList.remove("visible");
   resultsScreen.classList.remove("visible");
   titleScreen.classList.add("visible");
 }
 export function hideScreens(): void {
+  closeSheets();
   titleScreen.classList.remove("visible");
   pauseScreen.classList.remove("visible");
   resultsScreen.classList.remove("visible");
