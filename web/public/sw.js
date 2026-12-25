@@ -1,4 +1,4 @@
-const CACHE_NAME = "skyrail-v3";
+const CACHE_NAME = "skyrail-v4";
 const CORE_ASSETS = [
   "/",
   "/index.html",
@@ -42,6 +42,7 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET" || !req.url.startsWith(self.location.origin)) return;
 
   const url = new URL(req.url);
+  if (url.pathname.startsWith("/api/")) return;
 
   // Network-first for HTML navigations so new deploys aren't stuck on stale index.html.
   if (req.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html") {

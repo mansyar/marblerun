@@ -7,6 +7,7 @@ import { haptics, isHapticsEnabled, toggleHaptics } from "./haptics";
 import { GAME_MODES, GameMode } from "./modes";
 import { getActiveTrail, getProgressStats, isSkinUnlocked, TRAIL_STYLES, TrailId } from "./progression";
 import { ACHIEVEMENTS, getUnlockedCount, isAchievementUnlocked } from "./achievements";
+import { fetchLeaderboard, getPlayerName, LeaderboardEntry, setPlayerName } from "./online";
 
 export const hudActions = {
   onStart: () => {},
@@ -21,6 +22,9 @@ export const hudActions = {
   onNextCourse: () => {},
   onSelectSkin: (_id: string) => {},
   onSelectTrail: (_id: TrailId) => {},
+  onSubmitOnline: (_name: string) => {},
+  onShareGhost: () => {},
+  onRaceGhost: (_ghostId: string) => {},
   getActiveMode: (): GameMode => "classic",
   getCourseMedal: (_id: string): MedalKind => "none",
 };
@@ -113,14 +117,24 @@ root.innerHTML = `
   </div>
   <div class="sheet-backdrop" id="sheet-tracks">
     <div class="sheet-card">
-      <div class="sheet-section">
-        <div class="sheet-label">COURSE</div>
-        <div class="track-select">${coursePills}</div>
+      <div class="sheet-tabs">
+        <button class="sheet-tab active" id="ttab-play">PLAY</button>
+        <button class="sheet-tab" id="ttab-board">BOARD</button>
       </div>
-      <div class="sheet-section">
-        <div class="sheet-label">MODE</div>
-        <div class="mode-select">${modePills}</div>
-        <div class="sheet-hint" id="mode-hint">Fastest time wins</div>
+      <div class="garage-pane active" id="tpane-play">
+        <div class="sheet-section">
+          <div class="sheet-label">COURSE</div>
+          <div class="track-select">${coursePills}</div>
+        </div>
+        <div class="sheet-section">
+          <div class="sheet-label">MODE</div>
+          <div class="mode-select">${modePills}</div>
+          <div class="sheet-hint" id="mode-hint">Fastest time wins</div>
+        </div>
+      </div>
+      <div class="garage-pane" id="tpane-board">
+        <div class="sheet-hint" id="board-heading">SKYRAIL · CLASSIC</div>
+        <div class="board-list" id="board-list"><div class="board-empty">Loading leaderboard...</div></div>
       </div>
       <button class="btn btn-primary sheet-done" id="btn-close-tracks">Done</button>
     </div>
@@ -166,6 +180,12 @@ root.innerHTML = `
     <div class="result-meta" id="result-meta">BEST —</div>
     <div class="result-stars-label">STARS</div>
     <div class="result-stars">${pips("rpip-", "big")}</div>
+    <div class="online-bar">
+      <input class="name-input" id="input-player-name" type="text" maxlength="16" placeholder="Your name" autocomplete="off" />
+      <button class="online-btn" id="btn-submit-run">POST</button>
+      <button class="online-btn" id="btn-share-ghost">SHARE</button>
+    </div>
+    <div class="online-status" id="online-status"></div>
     <div class="result-buttons">
       <button class="btn btn-primary" id="btn-again">Race Again</button>
       <button class="btn btn-ghost" id="btn-next">Next Course</button>
@@ -212,6 +232,88 @@ const gtabStyle = $("gtab-style");
 const gtabTrophies = $("gtab-trophies");
 const gpaneStyle = $("gpane-style");
 const gpaneTrophies = $("gpane-trophies");
+const ttabPlay = $("ttab-play");
+const ttabBoard = $("ttab-board");
+const tpanePlay = $("tpane-play");
+const tpaneBoard = $("tpane-board");
+const boardListEl = $("board-list");
+const boardHeadingEl = $("board-heading");
+const nameInputEl = $("input-player-name") as HTMLInputElement;
+const btnSubmitRun = $("btn-submit-run") as HTMLButtonElement;
+const btnShareGhost = $("btn-share-ghost") as HTMLButtonElement;
+const onlineStatusEl = $("online-status");
+
+nameInputEl.value = getPlayerName();
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => (ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === '"' ? "&quot;" : "&#39;"));
+}
+
+function formatEntryValue(entry: LeaderboardEntry, mode: GameMode): string {
+  return mode === "endless" ? `${Math.floor(entry.value)} M` : formatTime(entry.value);
+}
+
+async function refreshLeaderboard(): Promise<void> {
+  const c = currentCourse();
+  const mode = hudActions.getActiveMode();
+  const modeLabel = (GAME_MODES.find((m) => m.id === mode) ?? GAME_MODES[0]).label.toUpperCase();
+  boardHeadingEl.textContent = mode === "endless" ? "ENDLESS — GLOBAL TOP 20" : `${c.title.toUpperCase()} · ${modeLabel}`;
+  boardListEl.innerHTML = `<div class="board-empty">Loading leaderboard...</div>`;
+  const runs = await fetchLeaderboard(c.id, mode);
+  if (runs.length === 0) {
+    boardListEl.innerHTML = `<div class="board-empty">No online runs yet — be the first!</div>`;
+    return;
+  }
+  boardListEl.innerHTML = runs
+    .map((r, i) => {
+      const rankCls = i === 0 ? "top1" : i === 1 ? "top2" : i === 2 ? "top3" : "";
+      const swatch = (MARBLE_SKINS.find((sk) => sk.id === r.skin) ?? MARBLE_SKINS[0]).swatch;
+      const raceBtn = r.ghostId ? `<button class="board-race-btn" data-ghost="${escapeHtml(r.ghostId)}">RACE</button>` : "";
+      return `<div class="board-row">
+        <span class="board-rank ${rankCls}">#${i + 1}</span>
+        <span class="board-skin" style="background:${swatch};"></span>
+        <span class="board-name">${escapeHtml(r.name)}</span>
+        <span class="board-val">${formatEntryValue(r, mode)}</span>
+        <span class="board-stars">★ ${r.stars}</span>
+        ${raceBtn}
+      </div>`;
+    })
+    .join("");
+  for (const btn of Array.from(boardListEl.querySelectorAll(".board-race-btn"))) {
+    btn.addEventListener("click", () => {
+      const gid = btn.getAttribute("data-ghost");
+      if (gid) {
+        closeSheets();
+        hudActions.onRaceGhost(gid);
+      }
+    });
+  }
+}
+
+function setTrackTab(tab: "play" | "board"): void {
+  ttabPlay.className = tab === "play" ? "sheet-tab active" : "sheet-tab";
+  ttabBoard.className = tab === "board" ? "sheet-tab active" : "sheet-tab";
+  tpanePlay.className = tab === "play" ? "garage-pane active" : "garage-pane";
+  tpaneBoard.className = tab === "board" ? "garage-pane active" : "garage-pane";
+  if (tab === "board") void refreshLeaderboard();
+}
+ttabPlay.addEventListener("click", () => { haptics.tap(); setTrackTab("play"); });
+ttabBoard.addEventListener("click", () => { haptics.tap(); setTrackTab("board"); });
+
+btnSubmitRun.addEventListener("click", () => {
+  const clean = setPlayerName(nameInputEl.value) || "Roller";
+  nameInputEl.value = clean;
+  hudActions.onSubmitOnline(clean);
+});
+btnShareGhost.addEventListener("click", () => {
+  hudActions.onShareGhost();
+});
+
+export function setOnlineStatus(text: string, canPost?: boolean, canShare?: boolean): void {
+  onlineStatusEl.textContent = text;
+  if (canPost !== undefined) btnSubmitRun.disabled = !canPost;
+  if (canShare !== undefined) btnShareGhost.disabled = !canShare;
+}
 
 function setGarageTab(tab: "style" | "trophies"): void {
   gtabStyle.className = tab === "style" ? "sheet-tab active" : "sheet-tab";
@@ -551,6 +653,7 @@ export function showResults(): void {
   }
   clearToast();
   refreshTrackSelection();
+  setOnlineStatus("", true, false);
   titleScreen.classList.remove("visible");
   resultsScreen.classList.add("visible");
 }

@@ -1,5 +1,13 @@
 name = "skyrail"
+main = "worker/index.ts"
 compatibility_date = "2026-01-01"
 
 [assets]
 directory = "./dist"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "skyrail-db"
+database_id = "c1c16365-a175-448e-9786-bcefe8031ccb"
+migrations_dir = "migrations"

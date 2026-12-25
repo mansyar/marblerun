@@ -30,6 +30,7 @@ import { getActiveTrail, getProgressStats, isSkinUnlocked, medalForTime, setActi
 import { setWeather, updateWeather } from "./weather";
 import { checkProgressAchievements, onAchievementUnlocked, unlockAchievement } from "./achievements";
 import { checkEndlessPickups, clearEndless, endlessCourse, initEndless, queryEndlessSurface, updateEndless } from "./endless";
+import { buildShareUrl, fetchGhost, parseShareParams, submitRun } from "./online";
 import * as hud from "./hud";
 import * as sfx from "./audio";
 import * as fx from "./features";
@@ -48,6 +49,8 @@ let RAY: RAPIER.Ray;
 
 let physicsWorld: RAPIER.World;
 let activeMode: GameMode = "classic";
+let lastSubmittedGhostId: string | null = null;
+let lastRunGhostData: { frames: number[]; splits: number[] } | null = null;
 let starBlockCooldown = 0;
 let best: BestRecord = { time: 0, stars: 0 };
 let progressS = 1.2;
@@ -181,6 +184,8 @@ function finishEndlessRun(): void {
   finishHold = 0;
   game.medal = "none";
   game.newBest = dist > endlessBestDist;
+  lastRunGhostData = null;
+  lastSubmittedGhostId = null;
   if (game.newBest) writeEndlessBest(dist);
   game.bestTime = endlessBestDist;
   game.progress = 1;
@@ -591,9 +596,11 @@ function finishRun(): void {
   const medal = medalFor(c.id, game.finalTime);
   game.medal = medal;
   game.newBest = best.time === 0 || game.finalTime < best.time;
+  marblePosition(POS);
+  lastRunGhostData = ghost.getRecordedGhost(POS, marbleMesh.quaternion);
+  lastSubmittedGhostId = null;
   if (game.newBest) writeBest(c.id, { time: game.finalTime, stars: game.stars }, activeMode);
   if (game.newBest || !ghost.hasGhost()) {
-    marblePosition(POS);
     ghost.saveGhostBest(c.id, POS, marbleMesh.quaternion, activeMode);
   }
   ghost.hideGhost();
@@ -800,6 +807,7 @@ export function initGame(world: RAPIER.World): void {
   hud.hudActions.onSelectCourse = (id) => {
     if (game.phase === "title") {
       sfx.unlockAudio(); sfx.click();
+      ghost.clearOpponentGhost();
       if (activeMode === "endless") {
         clearEndless();
         activeMode = "classic";
@@ -880,12 +888,80 @@ export function initGame(world: RAPIER.World): void {
       return;
     }
     sfx.click();
-    endlessBestDist = readEndlessBest();
-  refreshActiveTrail();
+    refreshActiveTrail();
     hud.refreshSkinSelection();
+  };
+  hud.hudActions.onSubmitOnline = (name) => {
+    if (game.phase !== "finished") return;
+    const isEndless = activeMode === "endless";
+    hud.setOnlineStatus("POSTING...", false, false);
+    void submitRun({
+      courseId: isEndless ? "endless" : currentCourse().id,
+      mode: activeMode,
+      name,
+      skin: getMarbleSkin(),
+      value: game.finalTime,
+      stars: game.stars,
+      falls: game.falls,
+      ghost: isEndless ? undefined : lastRunGhostData ?? undefined,
+    }).then((res) => {
+      if (!res) {
+        hud.setOnlineStatus("OFFLINE — TRY LATER", true, false);
+        return;
+      }
+      lastSubmittedGhostId = res.ghostId;
+      sfx.checkpoint();
+      haptics.star();
+      hud.setOnlineStatus(`POSTED — RANK #${res.rank}`, false, Boolean(res.ghostId));
+    });
+  };
+  hud.hudActions.onShareGhost = () => {
+    if (!lastSubmittedGhostId) return;
+    const url = buildShareUrl(currentCourse().id, activeMode, lastSubmittedGhostId);
+    const label = `${currentCourse().title} ${game.finalTime.toFixed(2)}s — Race my Skyrail ghost!`;
+    if (navigator.share) {
+      void navigator.share({ title: "Skyrail", text: label, url }).catch(() => {});
+    } else if (navigator.clipboard) {
+      void navigator.clipboard.writeText(url).then(() => hud.setOnlineStatus("LINK COPIED!", undefined, true));
+    } else {
+      hud.setOnlineStatus(url, undefined, true);
+    }
+  };
+  const loadAndRaceGhost = (ghostId: string, startImmediately: boolean) => {
+    void fetchGhost(ghostId).then((g) => {
+      if (!g) {
+        hud.toast("GHOST NOT FOUND", "warn");
+        return;
+      }
+      const nextCourse = g.courseId !== "endless" ? g.courseId : "skyrail";
+      const nextMode: GameMode = g.mode === "stars" || g.mode === "mirror" ? g.mode : "classic";
+      activeMode = nextMode;
+      void selectCourse(nextCourse).then(() => {
+        ghost.setOpponentGhost(g.frames, g.splits, g.name);
+        applyModeEffects();
+        hud.refreshTrackSelection();
+        hud.toast(`CHALLENGING: ${g.name.toUpperCase()}`, "good");
+        if (startImmediately) beginCountdown();
+      });
+    });
+  };
+  hud.hudActions.onRaceGhost = (ghostId) => {
+    sfx.unlockAudio();
+    sfx.click();
+    loadAndRaceGhost(ghostId, true);
   };
   hud.hudActions.getActiveMode = () => activeMode;
   hud.hudActions.getCourseMedal = (id) => medalFor(id, readBest(id, activeMode).time);
+
+  endlessBestDist = readEndlessBest();
+  // Support shareable challenge URLs like ?course=frostpeak&mode=classic&ghost=<id>
+  const share = parseShareParams();
+  if (share.ghost) {
+    loadAndRaceGhost(share.ghost, false);
+  } else if (share.course) {
+    if (share.mode) activeMode = share.mode;
+    void selectCourse(share.course);
+  }
 
   hud.showTitle();
   hud.hideLoading();
