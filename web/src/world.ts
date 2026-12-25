@@ -187,6 +187,17 @@ export function prefetchOtherWorlds(): void {
   }
 }
 
+export function hideAllCourseWorlds(physicsWorld: RAPIER.World): void {
+  if (activeCollider) {
+    physicsWorld.removeCollider(activeCollider, false);
+    activeCollider = null;
+  }
+  for (const w of loadedWorlds.values()) {
+    w.root.visible = false;
+  }
+  activeId = "";
+}
+
 export function activateCourseWorld(physicsWorld: RAPIER.World, id: string): void {
   if (id === activeId && activeCollider) return;
   if (activeCollider) {

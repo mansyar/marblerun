@@ -419,12 +419,14 @@ export function refreshTrackSelection(): void {
   const c = currentCourse();
   const mode = hudActions.getActiveMode();
   const modeDef = GAME_MODES.find((m) => m.id === mode) ?? GAME_MODES[0];
-  titleMainEl.textContent = c.title.toUpperCase();
+  titleMainEl.textContent = mode === "endless" ? "ENDLESS" : c.title.toUpperCase();
   titleMainEl.style.textShadow = `0 0.32rem 0 ${c.mood.titleAccent}, 0 0.42rem 0.9rem rgba(6, 30, 70, 0.55)`;
-  titleSubEl.textContent = mode === "classic" ? c.subtitle : `${modeDef.label} — ${modeDef.shortHint}`;
+  titleSubEl.textContent = mode === "classic" ? c.subtitle : mode === "endless" ? modeDef.shortHint : `${modeDef.label} — ${modeDef.shortHint}`;
   modeHintEl.textContent = modeDef.shortHint;
-  titleBestEl.textContent = game.bestTime > 0 ? `BEST ${formatTime(game.bestTime)}` : "BEST —";
-  dockTrackVal.textContent = mode === "classic" ? c.title.toUpperCase() : `${c.title.toUpperCase()} · ${modeDef.label.toUpperCase()}`;
+  titleBestEl.textContent = mode === "endless"
+    ? (game.bestTime > 0 ? `BEST ${Math.floor(game.bestTime)} M` : "BEST —")
+    : (game.bestTime > 0 ? `BEST ${formatTime(game.bestTime)}` : "BEST —");
+  dockTrackVal.textContent = mode === "endless" ? "ENDLESS" : mode === "classic" ? c.title.toUpperCase() : `${c.title.toUpperCase()} · ${modeDef.label.toUpperCase()}`;
   const activeMedal = hudActions.getCourseMedal(c.id);
   dockCourseDot.className = activeMedal === "none" ? "dock-dot" : `dock-dot ${activeMedal}`;
   for (const item of COURSES) {
@@ -509,21 +511,40 @@ export function clearToast(): void { toastEl.textContent = ""; toastEl.style.opa
 export function flashVeil(): void { veilEl.animate([{ opacity: 0 }, { opacity: 1, offset: 0.22 }, { opacity: 0 }], { duration: 480, easing: "ease-out" }); }
 
 export function showResults(): void {
+  const isEndless = hudActions.getActiveMode() === "endless";
   const m = game.medal;
-  resultMedalEl.textContent = m === "none" ? "FINISHED" : `${m.toUpperCase()} MEDAL`;
-  resultMedalEl.className = m === "none" ? "result-medal" : `result-medal ${m}`;
-  resultTimeEl.textContent = formatTime(game.finalTime);
-  if (game.newBest) {
-    resultMetaEl.textContent = "NEW BEST TIME!";
-    resultMetaEl.className = "result-meta new";
-  } else if (game.bestTime > 0) {
-    resultMetaEl.textContent = `BEST ${formatTime(game.bestTime)}  (+${(game.finalTime - game.bestTime).toFixed(2)}s)`;
-    resultMetaEl.className = "result-meta";
+  if (isEndless) {
+    resultMedalEl.textContent = "ENDLESS RUN";
+    resultMedalEl.className = "result-medal platinum";
+    resultTimeEl.textContent = `${Math.floor(game.finalTime)} M`;
+    if (game.newBest) {
+      resultMetaEl.textContent = "NEW BEST DISTANCE!";
+      resultMetaEl.className = "result-meta new";
+    } else if (game.bestTime > 0) {
+      resultMetaEl.textContent = `BEST ${Math.floor(game.bestTime)} M`;
+      resultMetaEl.className = "result-meta";
+    } else {
+      resultMetaEl.textContent = "BEST —";
+      resultMetaEl.className = "result-meta";
+    }
+    btnNext.style.display = "none";
   } else {
-    resultMetaEl.textContent = "BEST —";
-    resultMetaEl.className = "result-meta";
+    btnNext.style.display = "";
+    resultMedalEl.textContent = m === "none" ? "FINISHED" : `${m.toUpperCase()} MEDAL`;
+    resultMedalEl.className = m === "none" ? "result-medal" : `result-medal ${m}`;
+    resultTimeEl.textContent = formatTime(game.finalTime);
+    if (game.newBest) {
+      resultMetaEl.textContent = "NEW BEST TIME!";
+      resultMetaEl.className = "result-meta new";
+    } else if (game.bestTime > 0) {
+      resultMetaEl.textContent = `BEST ${formatTime(game.bestTime)}  (+${(game.finalTime - game.bestTime).toFixed(2)}s)`;
+      resultMetaEl.className = "result-meta";
+    } else {
+      resultMetaEl.textContent = "BEST —";
+      resultMetaEl.className = "result-meta";
+    }
   }
-  const total = currentCourse().stars.length;
+  const total = isEndless ? 0 : currentCourse().stars.length;
   for (let i = 0; i < resultPips.length; i += 1) {
     resultPips[i].style.display = i < total ? "inline-block" : "none";
     resultPips[i].className = i < game.stars ? "pip big on" : "pip big";
@@ -535,14 +556,17 @@ export function showResults(): void {
 }
 
 export function syncHud(): void {
+  const isEndless = hudActions.getActiveMode() === "endless";
   if (game.phase !== lastPhase) {
     lastPhase = game.phase;
     root.className = isTouchDevice ? `phase-${game.phase} has-touch` : `phase-${game.phase}`;
   }
   const shown = game.phase === "finished" ? game.finalTime : game.time;
-  const tt = formatTime(shown);
+  const tt = isEndless ? `${Math.floor(shown)} M` : formatTime(shown);
   if (tt !== lastTimer) { lastTimer = tt; timeEl.textContent = tt; }
-  const bt = game.bestTime > 0 ? formatTime(game.bestTime) : "—";
+  const bt = isEndless
+    ? (game.bestTime > 0 ? `${Math.floor(game.bestTime)} M` : "—")
+    : (game.bestTime > 0 ? formatTime(game.bestTime) : "—");
   if (bt !== lastBest) { lastBest = bt; bestEl.textContent = bt; }
   if (game.stars !== lastStars || game.starsTotal !== lastStarsTotal) {
     lastStars = game.stars;

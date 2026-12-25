@@ -83,8 +83,7 @@ const platforms: Array<{
 }> = [];
 let platWorldRef: RAPIER.World | null = null;
 
-export function rebuildCourseFeatures(physicsWorld?: RAPIER.World): void {
-  if (physicsWorld) platWorldRef = physicsWorld;
+export function clearCourseFeatures(): void {
   if (platWorldRef) {
     for (const pl of platforms) {
       platWorldRef.removeRigidBody(pl.body);
@@ -98,6 +97,11 @@ export function rebuildCourseFeatures(physicsWorld?: RAPIER.World): void {
   jumpPads.length = 0;
   boostRings.length = 0;
   sweepers.length = 0;
+}
+
+export function rebuildCourseFeatures(physicsWorld?: RAPIER.World): void {
+  if (physicsWorld) platWorldRef = physicsWorld;
+  clearCourseFeatures();
 
   const c = currentCourse();
   const starT = findNode("star");

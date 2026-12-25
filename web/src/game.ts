@@ -18,7 +18,7 @@ import { BestRecord, game, MedalKind } from "../../src/game/state";
 import { COURSES, COURSE_STEP, currentCourse, flatForwardAt, flatRightAt, sampleAt, setCourse } from "../../src/track/course";
 import { applyCourseMood, onWebGLContextState, renderer, scene, setLightningFlash, skyDome, updateSunFollow, webglLost } from "./environment";
 import { applyLandmarkMood } from "./landmarks";
-import { activateCourseWorld, ensureWorldLoaded, prefetchOtherWorlds } from "./world";
+import { activateCourseWorld, ensureWorldLoaded, hideAllCourseWorlds, prefetchOtherWorlds } from "./world";
 import { createMarblePhysics, getMarbleSkin, holdMarble, marbleBody, marbleCollider, marbleMesh, marblePosition, placeMarble, setMarbleSkin, syncMarbleSun, syncMarbleVisual } from "./marble";
 import { addCameraShake, gameCamera, setCameraMode, snapCamera, updateCamera } from "./camera";
 import { calibrateTilt, drive, pollInput, setMirrorInput } from "./input";
@@ -29,6 +29,7 @@ import { bestKey, GameMode } from "./modes";
 import { getActiveTrail, getProgressStats, isSkinUnlocked, medalForTime, setActiveTrail } from "./progression";
 import { setWeather, updateWeather } from "./weather";
 import { checkProgressAchievements, onAchievementUnlocked, unlockAchievement } from "./achievements";
+import { checkEndlessPickups, clearEndless, endlessCourse, initEndless, queryEndlessSurface, updateEndless } from "./endless";
 import * as hud from "./hud";
 import * as sfx from "./audio";
 import * as fx from "./features";
@@ -152,15 +153,57 @@ async function selectCourse(id: string): Promise<void> {
   }
 }
 
+const ENDLESS_BEST_KEY = "skyrail.endless.best.v1";
+let endlessBestDist = 0;
+let endlessMoodIdx = -1;
+
+function readEndlessBest(): number {
+  try {
+    return Math.max(0, Number(localStorage.getItem(ENDLESS_BEST_KEY)) || 0);
+  } catch {
+    return 0;
+  }
+}
+
+function writeEndlessBest(dist: number): void {
+  endlessBestDist = dist;
+  try {
+    localStorage.setItem(ENDLESS_BEST_KEY, String(dist));
+  } catch {
+    /* ignore */
+  }
+}
+
+function finishEndlessRun(): void {
+  const dist = Math.floor(Math.max(0, progressS - 1.2));
+  game.phase = "finished";
+  game.finalTime = dist;
+  finishHold = 0;
+  game.medal = "none";
+  game.newBest = dist > endlessBestDist;
+  if (game.newBest) writeEndlessBest(dist);
+  game.bestTime = endlessBestDist;
+  game.progress = 1;
+  setCameraMode("finish", false);
+  setWakeLockWanted(false);
+  if (game.newBest) slowMoT = 0.85;
+  sfx.finish(game.newBest ? "gold" : "none");
+  haptics.finish(game.newBest);
+  addCameraShake(0.16);
+  hud.showResults();
+}
+
 function beginCountdown(): void {
   sfx.unlockAudio();
   const c = currentCourse();
+  const isEndless = activeMode === "endless";
   game.phase = "countdown";
   game.paused = false;
   hasPausedPose = false;
   hud.hidePause();
   game.time = 0;
   game.stars = 0;
+  game.starsTotal = isEndless ? 0 : c.stars.length;
   game.falls = 0;
   game.checkpoint = 0;
   game.boosting = false;
@@ -168,7 +211,7 @@ function beginCountdown(): void {
   game.newBest = false;
   game.medal = "none";
   game.progress = 0;
-  game.bestTime = best.time;
+  game.bestTime = isEndless ? endlessBestDist : best.time;
   game.bestStars = best.stars;
   checkpointIdx = 0;
   progressS = c.startS;
@@ -187,14 +230,27 @@ function beginCountdown(): void {
   respawnGrace = 0;
   finishHold = 0;
   lowBlend = 0;
+  endlessMoodIdx = -1;
   calibrateTilt();
   setWakeLockWanted(true);
-  fx.resetFeatures();
+  if (isEndless) {
+    hideAllCourseWorlds(physicsWorld);
+    initEndless(physicsWorld);
+    progressS = 1.2;
+    applyCourseMood(COURSES[0].mood);
+    applyLandmarkMood(COURSES[0].mood);
+    setWeather("none");
+    sfx.setMusicTheme("day");
+    fx.clearCourseFeatures();
+    holdMarble(1.2, POS, endlessCourse);
+  } else {
+    fx.resetFeatures();
+    holdMarble(c.startS, POS);
+  }
   ghost.hideGhost();
   hud.hideScreens();
   hud.clearToast();
   setCameraMode("chase", false);
-  holdMarble(c.startS, POS);
 }
 
 function setPaused(next: boolean): void {
@@ -236,7 +292,13 @@ function returnToTitle(): void {
   hud.showTitle();
   hud.clearToast();
   setCameraMode("title", false);
-  holdMarble(c.startS, POS);
+  if (activeMode === "endless") {
+    initEndless(physicsWorld);
+    progressS = 1.2;
+    holdMarble(1.2, POS, endlessCourse);
+  } else {
+    holdMarble(c.startS, POS);
+  }
 }
 
 function doRespawn(fell: boolean): void {
@@ -265,8 +327,10 @@ function doRespawn(fell: boolean): void {
 }
 
 function updateProgress(pos: Vector3): void {
-  const c = currentCourse();
+  const isEndless = activeMode === "endless";
+  const c = isEndless ? endlessCourse : currentCourse();
   const samples = c.samples;
+  if (samples.length === 0) return;
   const last = samples.length - 1;
   const center = Math.max(0, Math.min(last, Math.round((progressS - samples[0].s) / COURSE_STEP)));
   let bestI = center;
@@ -303,12 +367,14 @@ function fixedUpdate(dt: number): void {
     return;
   }
   body.resetForces(true);
-  game.time += dt;
+  const isEndless = activeMode === "endless";
+  if (!isEndless) game.time += dt;
   fx.stepSweepers(dt);
   const c = currentCourse();
+  const track = isEndless ? endlessCourse : c;
   const pos = marblePosition(POS);
-  flatForwardAt(c, progressS, FWD);
-  flatRightAt(c, progressS, RIGHT);
+  flatForwardAt(track, progressS, FWD);
+  flatRightAt(track, progressS, RIGHT);
 
   const rayLen = MARBLE_RADIUS + 0.14;
   RAY.origin.x = pos.x; RAY.origin.y = pos.y; RAY.origin.z = pos.z;
@@ -356,8 +422,12 @@ function fixedUpdate(dt: number): void {
   }
   if (grounded) {
     let onIce = false;
-    for (const iz of c.iceZones) {
-      if (progressS >= iz.s0 && progressS <= iz.s1) { onIce = true; break; }
+    if (isEndless) {
+      onIce = queryEndlessSurface(progressS).onIce;
+    } else {
+      for (const iz of c.iceZones) {
+        if (progressS >= iz.s0 && progressS <= iz.s1) { onIce = true; break; }
+      }
     }
     onIceNow = onIce;
     const grip = STEER_DAMPING * (steer === 0 ? 1.35 : 1) * (onIce ? 0.22 : 1);
@@ -373,6 +443,48 @@ function fixedUpdate(dt: number): void {
     body.setLinvel({ x: v.x + FWD.x * 0.45, y: (v.y > 0 ? v.y * 0.4 : 0) + JUMP_SPEED, z: v.z + FWD.z * 0.45 }, true);
     jumpBuffer = 0; grounded = false; airTime = COYOTE_TIME + 0.05;
     sfx.jump(); haptics.jump(); fx.jumpFx(pos.x, pos.y, pos.z);
+  }
+
+  if (isEndless) {
+    const surf = queryEndlessSurface(progressS);
+    const onPad = surf.inBoost ? surf.boostId : -1;
+    if (onPad >= 0 && onPad !== padLatch && respawnGrace <= 0) {
+      const sm = sampleAt(endlessCourse, progressS);
+      const cv = body.linvel();
+      const dv = Math.max(0, Math.min(BOOST_IMPULSE, 12.8 - Math.hypot(cv.x, cv.z)));
+      if (dv > 0) body.applyImpulse({ x: sm.tx * dv * MARBLE_MASS, y: 0, z: sm.tz * dv * MARBLE_MASS }, true);
+      const bv = body.linvel();
+      body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
+      boostFlash = 0.55; sfx.boost(); haptics.boost(); addCameraShake(0.08); fx.boostFx();
+    }
+    padLatch = onPad;
+
+    checkEndlessPickups(
+      pos,
+      MARBLE_RADIUS,
+      () => { game.stars += 1; sfx.star(game.stars); haptics.star(); },
+      (nx, nz, push) => {
+        body.setTranslation({ x: pos.x + nx * push, y: pos.y, z: pos.z + nz * push }, true);
+        const cv = body.linvel();
+        const vn = cv.x * nx + cv.z * nz;
+        const dv = Math.max(4.6, -vn * 1.15) - vn;
+        body.setLinvel({ x: cv.x + nx * dv, y: Math.max(cv.y, 0.35), z: cv.z + nz * dv }, true);
+        sfx.bumper(); haptics.hit(); addCameraShake(0.15);
+      },
+      (rgS) => {
+        const sm = sampleAt(endlessCourse, rgS);
+        const cv = body.linvel();
+        const dv = Math.max(0, Math.min(BOOST_IMPULSE * 1.15, 14.0 - Math.hypot(cv.x, cv.z)));
+        const flatLen = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+        body.setLinvel({ x: cv.x + (sm.tx / flatLen) * dv, y: Math.max(cv.y, 1.8), z: cv.z + (sm.tz / flatLen) * dv }, true);
+        const bv = body.linvel();
+        body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
+        boostFlash = 0.65; sfx.ring(); haptics.ring(); addCameraShake(0.14); hud.toast("TURBO RING", "good");
+        unlockAchievement("ring_master");
+      },
+    );
+    physicsWorld.step();
+    return;
   }
 
   let onPad = -1;
@@ -516,12 +628,15 @@ function frameUpdate(dt: number): void {
   }
 
   const c = currentCourse();
+  const isEndless = activeMode === "endless";
+  const track = isEndless ? endlessCourse : c;
   if (game.phase === "title") {
-    progressS = c.startS;
-    holdMarble(c.startS, POS);
+    progressS = isEndless ? 1.2 : c.startS;
+    holdMarble(progressS, POS, isEndless ? endlessCourse : undefined);
+    if (isEndless) updateEndless(progressS, dt);
     if (drive.confirmPressed && !switchingCourse) beginCountdown();
   } else if (game.phase === "countdown") {
-    holdMarble(c.startS, POS);
+    holdMarble(isEndless ? 1.2 : c.startS, POS, isEndless ? endlessCourse : undefined);
     countdownT -= dt;
     const num = Math.ceil(countdownT / COUNTDOWN_STEP);
     if (num !== countdownNumber && num >= 1) {
@@ -534,14 +649,28 @@ function frameUpdate(dt: number): void {
       game.time = 0;
       hud.showCountdown("GO!");
       sfx.go();
-      placeMarble(c.startS, 1.3, MARBLE_RADIUS + 0.05);
-      progressS = c.startS;
-      ghost.startGhostRun();
+      placeMarble(isEndless ? 1.2 : c.startS, 1.3, MARBLE_RADIUS + 0.05, isEndless ? endlessCourse : undefined);
+      progressS = isEndless ? 1.2 : c.startS;
+      if (!isEndless) ghost.startGhostRun();
     }
   } else if (game.phase === "running") {
     const pos = marblePosition(POS);
     updateProgress(pos);
-    ghost.stepGhost(game.time, pos, marbleMesh.quaternion);
+    if (isEndless) {
+      game.time = Math.max(0, progressS - 1.2);
+      updateEndless(progressS, dt);
+      const moodIdx = Math.floor(game.time / 180) % COURSES.length;
+      if (moodIdx !== endlessMoodIdx) {
+        endlessMoodIdx = moodIdx;
+        const mc = COURSES[moodIdx];
+        applyCourseMood(mc.mood);
+        applyLandmarkMood(mc.mood);
+        setWeather(mc.weather);
+        sfx.setMusicTheme(sfx.themeForCourse(mc.id));
+      }
+    } else {
+      ghost.stepGhost(game.time, pos, marbleMesh.quaternion);
+    }
     if (respawnGrace > 0) respawnGrace -= dt;
     if (boostFlash > 0) boostFlash -= dt;
 
@@ -551,7 +680,7 @@ function frameUpdate(dt: number): void {
     if (onIceNow && grounded && game.speed >= 10.0) unlockAchievement("ice_drifter");
     game.grounded = grounded;
     game.boosting = boostFlash > 0;
-    game.progress = MathUtils.clamp(progressS / c.finishS, 0, 1);
+    game.progress = isEndless ? (game.time % 200) / 200 : MathUtils.clamp(progressS / c.finishS, 0, 1);
 
     if (landedImpact > 0) {
       sfx.land(landedImpact);
@@ -561,53 +690,59 @@ function frameUpdate(dt: number): void {
       landedImpact = 0;
     }
 
-    const here = sampleAt(c, progressS);
-    if (pos.y < here.y - FALL_DEPTH || pos.y < -30) doRespawn(true);
-    else if (drive.respawnPressed && respawnGrace <= 0) doRespawn(false);
-
-    for (const st of c.stars) {
-      if (fx.isStarTaken(st.index)) continue;
-      if ((pos.x - st.x) ** 2 + (pos.y - st.y) ** 2 + (pos.z - st.z) ** 2 < STAR_RADIUS * STAR_RADIUS) {
-        game.stars += 1;
-        fx.collectStar(st.index);
-        sfx.star(game.stars);
-        haptics.star();
-      }
+    const here = sampleAt(track, progressS);
+    if (pos.y < here.y - FALL_DEPTH || pos.y < -30) {
+      if (isEndless) finishEndlessRun();
+      else doRespawn(true);
+    } else if (!isEndless && drive.respawnPressed && respawnGrace <= 0) {
+      doRespawn(false);
     }
 
-    for (const cp of c.checkpoints) {
-      if (cp.index > checkpointIdx && progressS >= cp.s) {
-        checkpointIdx = cp.index;
-        game.checkpoint = cp.index;
-        const delta = ghost.recordSplit(cp.index - 1, game.time);
-        sfx.checkpoint();
-        haptics.checkpoint();
-        fx.checkpointFx(cp.index);
-        if (cp.s < c.finishS - 2) {
-          if (delta !== undefined) {
-            hud.toastSplit("CHECKPOINT", `${delta <= 0 ? "" : "+"}${delta.toFixed(2)}s`, delta <= 0 ? "ahead" : "behind");
-          } else {
-            hud.toast("CHECKPOINT", "good");
+    if (!isEndless) {
+      for (const st of c.stars) {
+        if (fx.isStarTaken(st.index)) continue;
+        if ((pos.x - st.x) ** 2 + (pos.y - st.y) ** 2 + (pos.z - st.z) ** 2 < STAR_RADIUS * STAR_RADIUS) {
+          game.stars += 1;
+          fx.collectStar(st.index);
+          sfx.star(game.stars);
+          haptics.star();
+        }
+      }
+
+      for (const cp of c.checkpoints) {
+        if (cp.index > checkpointIdx && progressS >= cp.s) {
+          checkpointIdx = cp.index;
+          game.checkpoint = cp.index;
+          const delta = ghost.recordSplit(cp.index - 1, game.time);
+          sfx.checkpoint();
+          haptics.checkpoint();
+          fx.checkpointFx(cp.index);
+          if (cp.s < c.finishS - 2) {
+            if (delta !== undefined) {
+              hud.toastSplit("CHECKPOINT", `${delta <= 0 ? "" : "+"}${delta.toFixed(2)}s`, delta <= 0 ? "ahead" : "behind");
+            } else {
+              hud.toast("CHECKPOINT", "good");
+            }
           }
         }
       }
-    }
 
-    if (starBlockCooldown > 0) starBlockCooldown -= dt;
-    if (progressS >= c.finishS) {
-      if (activeMode === "stars" && game.stars < c.stars.length) {
-        if (starBlockCooldown <= 0) {
-          starBlockCooldown = 1.1;
-          const v = marbleBody.linvel();
-          flatForwardAt(c, c.finishS, FWD);
-          marbleBody.setLinvel({ x: -FWD.x * Math.max(4.5, Math.hypot(v.x, v.z) * 0.55), y: Math.max(1.2, v.y), z: -FWD.z * Math.max(4.5, Math.hypot(v.x, v.z) * 0.55) }, true);
-          sfx.bonk();
-          haptics.hit();
-          addCameraShake(0.14);
-          hud.toast(`NEED ALL ${c.stars.length} STARS (${game.stars}/${c.stars.length})`, "warn");
+      if (starBlockCooldown > 0) starBlockCooldown -= dt;
+      if (progressS >= c.finishS) {
+        if (activeMode === "stars" && game.stars < c.stars.length) {
+          if (starBlockCooldown <= 0) {
+            starBlockCooldown = 1.1;
+            const lv = marbleBody.linvel();
+            flatForwardAt(c, c.finishS, FWD);
+            marbleBody.setLinvel({ x: -FWD.x * Math.max(4.5, Math.hypot(lv.x, lv.z) * 0.55), y: Math.max(1.2, lv.y), z: -FWD.z * Math.max(4.5, Math.hypot(lv.x, lv.z) * 0.55) }, true);
+            sfx.bonk();
+            haptics.hit();
+            addCameraShake(0.14);
+            hud.toast(`NEED ALL ${c.stars.length} STARS (${game.stars}/${c.stars.length})`, "warn");
+          }
+        } else {
+          finishRun();
         }
-      } else {
-        finishRun();
       }
     }
   } else if (game.phase === "finished") {
@@ -645,6 +780,7 @@ export function initGame(world: RAPIER.World): void {
   if (!isSkinUnlocked(getMarbleSkin(), getProgressStats()).unlocked) {
     setMarbleSkin("cobalt");
   }
+  endlessBestDist = readEndlessBest();
   refreshActiveTrail();
   onAchievementUnlocked((def) => {
     sfx.achievement();
@@ -661,18 +797,51 @@ export function initGame(world: RAPIER.World): void {
   hud.hudActions.onRespawn = () => { if (game.phase === "running" && !game.paused && respawnGrace <= 0) doRespawn(false); };
   hud.hudActions.onTogglePause = () => { if (game.phase === "running") { sfx.unlockAudio(); setPaused(!game.paused); } };
   hud.hudActions.onToggleMute = () => { sfx.unlockAudio(); game.muted = sfx.toggleMute(); hud.refreshMute(); };
-  hud.hudActions.onSelectCourse = (id) => { if (game.phase === "title") { sfx.unlockAudio(); sfx.click(); void selectCourse(id); } };
+  hud.hudActions.onSelectCourse = (id) => {
+    if (game.phase === "title") {
+      sfx.unlockAudio(); sfx.click();
+      if (activeMode === "endless") {
+        clearEndless();
+        activeMode = "classic";
+        applyModeEffects();
+      }
+      void selectCourse(id);
+    }
+  };
   hud.hudActions.onSelectMode = (mode) => {
     if (game.phase === "title" && activeMode !== mode) {
       sfx.unlockAudio();
       sfx.click();
       haptics.tap();
+      const wasEndless = activeMode === "endless";
       activeMode = mode;
-      best = readBest(currentCourse().id, activeMode);
-      ghost.loadGhost(currentCourse().id, activeMode);
-      game.bestTime = best.time;
-      game.bestStars = best.stars;
-      applyModeEffects();
+      if (mode === "endless") {
+        hideAllCourseWorlds(physicsWorld);
+        fx.clearCourseFeatures();
+        initEndless(physicsWorld);
+        endlessBestDist = readEndlessBest();
+        game.bestTime = endlessBestDist;
+        game.starsTotal = 0;
+        ghost.hideGhost();
+        progressS = 1.2;
+        applyModeEffects();
+        applyCourseMood(COURSES[0].mood);
+        applyLandmarkMood(COURSES[0].mood);
+        setWeather("none");
+        sfx.setMusicTheme("day");
+        holdMarble(1.2, POS, endlessCourse);
+        snapCamera();
+      } else {
+        if (wasEndless) {
+          clearEndless();
+          applyLoadedCourse(currentCourse().id);
+        }
+        best = readBest(currentCourse().id, activeMode);
+        ghost.loadGhost(currentCourse().id, activeMode);
+        game.bestTime = best.time;
+        game.bestStars = best.stars;
+        applyModeEffects();
+      }
       hud.refreshTrackSelection();
     }
   };
@@ -711,7 +880,8 @@ export function initGame(world: RAPIER.World): void {
       return;
     }
     sfx.click();
-    refreshActiveTrail();
+    endlessBestDist = readEndlessBest();
+  refreshActiveTrail();
     hud.refreshSkinSelection();
   };
   hud.hudActions.getActiveMode = () => activeMode;
@@ -765,7 +935,7 @@ export function initGame(world: RAPIER.World): void {
     }
     frameUpdate(dt);
     marblePosition(POS);
-    updateCamera(rawDt, POS, progressS, game.speed, game.phase === "running" ? steerSmooth : 0, lowBlend);
+    updateCamera(rawDt, POS, progressS, game.speed, game.phase === "running" ? steerSmooth : 0, lowBlend, activeMode === "endless" ? { samples: endlessCourse.samples, startS: 1.2 } : undefined);
     const flash = updateWeather(rawDt, gameCamera.position);
     setLightningFlash(flash);
     skyDome.position.copy(gameCamera.position);

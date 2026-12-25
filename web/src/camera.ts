@@ -1,5 +1,5 @@
 import { MathUtils, PerspectiveCamera, Vector3 } from "three";
-import { currentCourse, flatForwardAt, flatRightAt, sampleAt } from "../../src/track/course";
+import { CenterSample, currentCourse, flatForwardAt, flatRightAt, sampleAt } from "../../src/track/course";
 import { scene } from "./environment";
 
 export type CameraMode = "title" | "chase" | "finish";
@@ -47,14 +47,23 @@ export function snapCamera(): void {
   snapped = false;
 }
 
-export function updateCamera(dt: number, marble: Vector3, s: number, speed: number, steer: number, low: number): void {
-  const c = currentCourse();
+export function updateCamera(
+  dt: number,
+  marble: Vector3,
+  s: number,
+  speed: number,
+  steer: number,
+  low: number,
+  courseOverride?: { samples: CenterSample[]; startS?: number },
+): void {
+  const c = courseOverride ?? currentCourse();
+  const baseStart = courseOverride?.startS ?? currentCourse().startS;
   if (mode === "title") {
     orbitTime += dt;
     orbitAngle = 2.15 + 0.32 * Math.sin(orbitTime * 0.24);
-    const sm = sampleAt(c, c.startS + 1.5);
+    const sm = sampleAt(c, baseStart + 1.5);
     orbitCenter.set(sm.x, sm.y + 0.5, sm.z);
-    flatForwardAt(c, c.startS + 3.0, FWD);
+    flatForwardAt(c, baseStart + 3.0, FWD);
     const radius = 6.6;
     DES_POS.set(orbitCenter.x + Math.cos(orbitAngle) * radius, orbitCenter.y + 2.0, orbitCenter.z + Math.sin(orbitAngle) * radius);
     DES_LOOK.copy(orbitCenter).addScaledVector(FWD, 2.4);

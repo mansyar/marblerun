@@ -1,4 +1,4 @@
-export type GameMode = "classic" | "stars" | "mirror";
+export type GameMode = "classic" | "stars" | "mirror" | "endless";
 
 export type ModeDef = {
   id: GameMode;
@@ -10,6 +10,7 @@ export const GAME_MODES: ModeDef[] = [
   { id: "classic", label: "Classic", shortHint: "Fastest time wins" },
   { id: "stars", label: "Star Attack", shortHint: "Collect all 5 stars to finish" },
   { id: "mirror", label: "Mirror", shortHint: "Left ↔ right flipped course" },
+  { id: "endless", label: "Endless", shortHint: "Infinite skyrail — survive as far as you can" },
 ];
 
 export function bestKey(courseId: string, mode: GameMode): string {

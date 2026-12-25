@@ -1,7 +1,7 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { Color, Mesh, Quaternion, ShaderMaterial, SphereGeometry, Vector3 } from "three";
 import { MARBLE_FRICTION, MARBLE_MASS, MARBLE_RADIUS, MARBLE_RESTITUTION } from "../../src/settings";
-import { currentCourse, sampleAt, trackPoint } from "../../src/track/course";
+import { CenterSample, currentCourse, sampleAt, trackPoint } from "../../src/track/course";
 import { scene, SUN_DIRECTION } from "./environment";
 import marbleVert from "../../src/game/marble.vert.glsl?raw";
 import marbleFrag from "../../src/game/marble.frag.glsl?raw";
@@ -115,8 +115,8 @@ export function setMarbleSkin(id: string): MarbleSkin {
 
 const IDENTITY = new Quaternion();
 
-export function placeMarble(s: number, forwardSpeed: number, lift: number = R + 0.05): void {
-  const c = currentCourse();
+export function placeMarble(s: number, forwardSpeed: number, lift: number = R + 0.05, courseOverride?: { samples: CenterSample[] }): void {
+  const c = courseOverride ?? currentCourse();
   const p = trackPoint(c, s, 0, lift);
   const sm = sampleAt(c, s);
   const flat = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
@@ -128,8 +128,8 @@ export function placeMarble(s: number, forwardSpeed: number, lift: number = R + 
   syncMarbleVisual();
 }
 
-export function holdMarble(s: number, out: Vector3): Vector3 {
-  const p = trackPoint(currentCourse(), s, 0, R + 0.05);
+export function holdMarble(s: number, out: Vector3, courseOverride?: { samples: CenterSample[] }): Vector3 {
+  const p = trackPoint(courseOverride ?? currentCourse(), s, 0, R + 0.05);
   marbleBody.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
   marbleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
   marbleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);

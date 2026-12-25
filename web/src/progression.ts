@@ -63,6 +63,7 @@ export function getProgressStats(): ProgressStats {
     const rank: Record<MedalKind, number> = { none: 0, bronze: 1, silver: 2, gold: 3, platinum: 4 };
 
     for (const m of GAME_MODES) {
+      if (m.id === "endless") continue;
       const rec = readBestFor(c.id, m.id);
       if (rec.stars > bestCourseStars) bestCourseStars = rec.stars;
       const md = medalForTime(c.id, rec.time);
