@@ -1,6 +1,7 @@
 import { Mesh, Quaternion, ShaderMaterial, SphereGeometry, Vector3 } from "three";
 import { MARBLE_RADIUS } from "../../src/settings";
 import { scene } from "./environment";
+import { GameMode, ghostKey } from "./modes";
 import marbleVert from "../../src/game/marble.vert.glsl?raw";
 import ghostFrag from "../../src/game/ghost.frag.glsl?raw";
 
@@ -9,10 +10,6 @@ const STRIDE = 7;
 const MAX_SAMPLES = 900;
 
 type GhostRecord = { frames: number[]; splits: number[] };
-
-function keyFor(courseId: string): string {
-  return `${courseId}.ghost.v1`;
-}
 
 function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
@@ -45,9 +42,9 @@ const pB = new Vector3();
 const qA = new Quaternion();
 const qB = new Quaternion();
 
-export function loadGhost(courseId: string): void {
+export function loadGhost(courseId: string, mode: GameMode = "classic"): void {
   try {
-    const raw = localStorage.getItem(keyFor(courseId));
+    const raw = localStorage.getItem(ghostKey(courseId, mode));
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<GhostRecord>;
       pbFrames = Array.isArray(parsed.frames) ? parsed.frames : [];
@@ -110,11 +107,11 @@ export function recordSplit(cpZeroIndex: number, splitTime: number): number | un
   return splitTime - prev;
 }
 
-export function saveGhostBest(courseId: string, finalPos: Vector3, finalRot: Quaternion): void {
+export function saveGhostBest(courseId: string, finalPos: Vector3, finalRot: Quaternion, mode: GameMode = "classic"): void {
   recFrames.push(round3(finalPos.x), round3(finalPos.y), round3(finalPos.z), round3(finalRot.x), round3(finalRot.y), round3(finalRot.z), round3(finalRot.w));
   pbFrames = recFrames.slice();
   pbSplits = recSplits.slice();
   try {
-    localStorage.setItem(keyFor(courseId), JSON.stringify({ frames: pbFrames, splits: pbSplits }));
+    localStorage.setItem(ghostKey(courseId, mode), JSON.stringify({ frames: pbFrames, splits: pbSplits }));
   } catch { /* ignore quota */ }
 }

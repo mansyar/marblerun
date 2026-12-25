@@ -436,6 +436,119 @@
   background: rgba(255, 252, 240, 0.95);
 }
 
+.mode-select {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: center;
+}
+
+.mode-pill {
+  pointer-events: auto;
+  cursor: pointer;
+  border: none;
+  outline: none;
+  border-radius: 999px;
+  padding: 0.26rem 0.85rem;
+  font-size: clamp(0.66rem, 1.35vw, 0.78rem);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.86);
+  background: rgba(8, 30, 68, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+
+.mode-pill.active {
+  color: #122645;
+  background: rgba(152, 238, 255, 0.95);
+  box-shadow: 0 0 0.65rem rgba(120, 232, 255, 0.6);
+}
+
+.cosmetics-row {
+  margin-top: 0.6rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.95rem;
+  align-items: center;
+  justify-content: center;
+}
+
+.trail-select {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  justify-content: center;
+}
+
+.trail-swatch {
+  pointer-events: auto;
+  cursor: pointer;
+  position: relative;
+  width: 1.55rem;
+  height: 0.78rem;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  padding: 0;
+  outline: none;
+  box-shadow: 0 0.12rem 0.4rem rgba(6, 30, 70, 0.38);
+}
+
+.trail-swatch.active {
+  border-color: #ffffff;
+  transform: scale(1.22);
+  box-shadow: 0 0 0.7rem rgba(255, 255, 255, 0.85);
+}
+
+.skin-swatch.locked,
+.trail-swatch.locked {
+  opacity: 0.42;
+  filter: grayscale(0.55);
+}
+
+.skin-swatch.locked::after,
+.trail-swatch.locked::after {
+  content: "×";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 900;
+  color: #ffffff;
+  text-shadow: 0 0 4px rgba(0, 0, 0, 0.95);
+}
+
+#game-canvas.mirror {
+  transform: scaleX(-1);
+}
+
+.progress-summary {
+  margin-top: 0.35rem;
+  font-family: ui-monospace, "Roboto Mono", monospace;
+  font-size: clamp(0.66rem, 1.35vw, 0.78rem);
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: rgba(255, 240, 180, 0.92);
+  text-shadow: 0 0.08rem 0.35rem rgba(6, 30, 70, 0.65);
+}
+
+/* Keep the title screen comfortably above the fold on short landscape phones. */
+@media (max-height: 520px) {
+  #screen-title { padding-top: max(0.85rem, env(safe-area-inset-top)); }
+  .title-main { font-size: clamp(2.2rem, 8.2vw, 3.6rem); }
+  .title-sub { margin-top: 0.3rem; font-size: 0.85rem; }
+  .track-select { margin-top: 0.45rem; }
+  .mode-select { margin-top: 0.35rem; }
+  .cosmetics-row { margin-top: 0.4rem; }
+  .btn-primary { margin-top: 0.65rem; padding: 0.52rem 1.85rem; }
+  .title-meta { margin-top: 0.45rem; }
+  .progress-summary { margin-top: 0.2rem; }
+  .title-hint { display: none; }
+}
+
 .track-dot { width: 0.48rem; height: 0.48rem; border-radius: 50%; background: rgba(255, 255, 255, 0.35); }
 .track-pill.active .track-dot { background: rgba(31, 43, 64, 0.22); }
 .track-dot.platinum { background: #9ef8ff !important; box-shadow: 0 0 0.45rem rgba(120, 240, 255, 0.95); }
@@ -444,14 +557,14 @@
 .track-dot.bronze { background: #e99a62 !important; }
 
 .skin-select {
-  margin-top: 0.7rem;
   display: flex;
-  gap: 0.6rem;
+  gap: 0.52rem;
   align-items: center;
   justify-content: center;
 }
 
 .skin-swatch {
+  position: relative;
   pointer-events: auto;
   cursor: pointer;
   width: 1.55rem;

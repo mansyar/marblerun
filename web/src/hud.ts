@@ -4,6 +4,8 @@ import { COURSES, currentCourse } from "../../src/track/course";
 import { getMarbleSkin, MARBLE_SKINS } from "./marble";
 import { drive, getSteerMode, isTiltSupported, isTouchDevice, onTouchDetected, setSteerMode, touchState } from "./input";
 import { haptics, isHapticsEnabled, toggleHaptics } from "./haptics";
+import { GAME_MODES, GameMode } from "./modes";
+import { getActiveTrail, getProgressStats, isSkinUnlocked, TRAIL_STYLES, TrailId } from "./progression";
 
 export const hudActions = {
   onStart: () => {},
@@ -14,8 +16,11 @@ export const hudActions = {
   onTogglePause: () => {},
   onToggleMute: () => {},
   onSelectCourse: (_id: string) => {},
+  onSelectMode: (_mode: GameMode) => {},
   onNextCourse: () => {},
   onSelectSkin: (_id: string) => {},
+  onSelectTrail: (_id: TrailId) => {},
+  getActiveMode: (): GameMode => "classic",
   getCourseMedal: (_id: string): MedalKind => "none",
 };
 
@@ -26,7 +31,9 @@ root.className = isTouchDevice ? "phase-title has-touch" : "phase-title";
 
 const pips = (prefix: string, cls: string) => Array.from({ length: MAX_STARS }, (_, i) => `<span class="pip ${cls}" id="${prefix}${i}"></span>`).join("");
 const coursePills = COURSES.map((c) => `<button class="track-pill" id="track-${c.id}"><span class="track-dot" id="dot-${c.id}"></span>${c.title}</button>`).join("");
+const modePills = GAME_MODES.map((m) => `<button class="mode-pill" id="mode-${m.id}" title="${m.shortHint}">${m.label}</button>`).join("");
 const skinSwatches = MARBLE_SKINS.map((sk) => `<button class="skin-swatch" id="skin-${sk.id}" title="${sk.name}" style="background:${sk.swatch};"></button>`).join("");
+const trailSwatches = TRAIL_STYLES.map((tr) => `<button class="trail-swatch" id="trail-${tr.id}" title="${tr.name}" style="background:${tr.swatch};"></button>`).join("");
 
 root.innerHTML = `
   <div class="hud-speedlines" id="hud-speedlines"></div>
@@ -67,9 +74,14 @@ root.innerHTML = `
     <h1 class="title-main" id="title-main">SKYRAIL</h1>
     <div class="title-sub" id="title-sub">Marble run above the clouds</div>
     <div class="track-select">${coursePills}</div>
-    <div class="skin-select">${skinSwatches}</div>
+    <div class="mode-select">${modePills}</div>
+    <div class="cosmetics-row">
+      <div class="skin-select">${skinSwatches}</div>
+      <div class="trail-select">${trailSwatches}</div>
+    </div>
     <button class="btn btn-primary" id="btn-start">Start Run</button>
     <div class="title-meta" id="title-best">NO BEST TIME YET</div>
+    <div class="progress-summary" id="progress-summary"></div>
     <button class="install-btn" id="btn-install">INSTALL APP</button>
     <div class="title-hint">WASD / ARROWS — ROLL · SPACE — JUMP · R — RESET · ESC — PAUSE · M — MUTE</div>
   </div>
@@ -124,6 +136,7 @@ const loadStatusEl = $("load-status");
 const titleMainEl = $("title-main");
 const titleSubEl = $("title-sub");
 const titleBestEl = $("title-best");
+const progressSummaryEl = $("progress-summary");
 const resultMedalEl = $("result-medal");
 const resultTimeEl = $("result-time");
 const resultMetaEl = $("result-meta");
@@ -237,8 +250,14 @@ btnInstall.addEventListener("click", () => {
 for (const c of COURSES) {
   $(`track-${c.id}`).addEventListener("click", () => hudActions.onSelectCourse(c.id));
 }
+for (const m of GAME_MODES) {
+  $(`mode-${m.id}`).addEventListener("click", () => hudActions.onSelectMode(m.id));
+}
 for (const sk of MARBLE_SKINS) {
   $(`skin-${sk.id}`).addEventListener("click", () => hudActions.onSelectSkin(sk.id));
+}
+for (const tr of TRAIL_STYLES) {
+  $(`trail-${tr.id}`).addEventListener("click", () => hudActions.onSelectTrail(tr.id));
 }
 $("btn-start").addEventListener("click", () => hudActions.onStart());
 $("btn-again").addEventListener("click", () => hudActions.onRestart());
@@ -274,21 +293,38 @@ let lastProg = "";
 
 export function refreshSkinSelection(): void {
   const cur = getMarbleSkin();
+  const curTrail = getActiveTrail().id;
+  const stats = getProgressStats();
   for (const sk of MARBLE_SKINS) {
-    $(`skin-${sk.id}`).className = sk.id === cur ? "skin-swatch active" : "skin-swatch";
+    const check = isSkinUnlocked(sk.id, stats);
+    const el = $(`skin-${sk.id}`);
+    el.className = `skin-swatch${sk.id === cur ? " active" : ""}${check.unlocked ? "" : " locked"}`;
+    el.title = check.unlocked ? sk.name : `${sk.name} — Unlock: ${check.reason}`;
   }
+  for (const tr of TRAIL_STYLES) {
+    const unlocked = tr.isUnlocked(stats);
+    const el = $(`trail-${tr.id}`);
+    el.className = `trail-swatch${tr.id === curTrail ? " active" : ""}${unlocked ? "" : " locked"}`;
+    el.title = unlocked ? `${tr.name} trail` : `${tr.name} trail — Unlock: ${tr.unlockLabel ?? "Locked"}`;
+  }
+  progressSummaryEl.textContent = `MEDALS ${stats.medals}/${COURSES.length} · STARS ${stats.totalStars}/${stats.maxPossibleStars}`;
 }
 
 export function refreshTrackSelection(): void {
   const c = currentCourse();
+  const mode = hudActions.getActiveMode();
+  const modeDef = GAME_MODES.find((m) => m.id === mode) ?? GAME_MODES[0];
   titleMainEl.textContent = c.title.toUpperCase();
   titleMainEl.style.textShadow = `0 0.32rem 0 ${c.mood.titleAccent}, 0 0.42rem 0.9rem rgba(6, 30, 70, 0.55)`;
-  titleSubEl.textContent = c.subtitle;
+  titleSubEl.textContent = mode === "classic" ? c.subtitle : `${modeDef.label} — ${modeDef.shortHint}`;
   titleBestEl.textContent = game.bestTime > 0 ? `BEST TIME  ${formatTime(game.bestTime)}` : "NO BEST TIME YET";
   for (const item of COURSES) {
     $(`track-${item.id}`).className = item.id === c.id ? "track-pill active" : "track-pill";
     const m = hudActions.getCourseMedal(item.id);
     $(`dot-${item.id}`).className = m === "none" ? "track-dot" : `track-dot ${m}`;
+  }
+  for (const m of GAME_MODES) {
+    $(`mode-${m.id}`).className = m.id === mode ? "mode-pill active" : "mode-pill";
   }
   const idx = COURSES.findIndex((item) => item.id === c.id);
   const next = COURSES[(idx + 1) % COURSES.length];

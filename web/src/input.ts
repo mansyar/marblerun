@@ -174,6 +174,11 @@ if (steerMode === "tilt" && isTouchDevice) {
 let prevPadJump = false;
 let prevPadRespawn = false;
 let prevPadStart = false;
+let mirrorInput = false;
+
+export function setMirrorInput(on: boolean): void {
+  mirrorInput = on;
+}
 
 export function pollInput(running: boolean): void {
   let forward = 0;
@@ -225,5 +230,5 @@ export function pollInput(running: boolean): void {
   }
 
   drive.forward = clamp(forward, -1, 1);
-  drive.steer = clamp(steer, -1, 1);
+  drive.steer = clamp(mirrorInput ? -steer : steer, -1, 1);
 }

@@ -19,12 +19,14 @@ import { COURSES, COURSE_STEP, currentCourse, flatForwardAt, flatRightAt, sample
 import { applyCourseMood, onWebGLContextState, renderer, scene, skyDome, updateSunFollow, webglLost } from "./environment";
 import { applyLandmarkMood } from "./landmarks";
 import { activateCourseWorld, ensureWorldLoaded, prefetchOtherWorlds } from "./world";
-import { createMarblePhysics, holdMarble, marbleBody, marbleCollider, marbleMesh, marblePosition, placeMarble, setMarbleSkin, syncMarbleSun, syncMarbleVisual } from "./marble";
+import { createMarblePhysics, getMarbleSkin, holdMarble, marbleBody, marbleCollider, marbleMesh, marblePosition, placeMarble, setMarbleSkin, syncMarbleSun, syncMarbleVisual } from "./marble";
 import { addCameraShake, gameCamera, setCameraMode, snapCamera, updateCamera } from "./camera";
-import { calibrateTilt, drive, pollInput } from "./input";
-import { updateParticles } from "./particles";
+import { calibrateTilt, drive, pollInput, setMirrorInput } from "./input";
+import { setTrailStyle, updateParticles } from "./particles";
 import { haptics } from "./haptics";
 import { setWakeLockWanted } from "./wakelock";
+import { bestKey, GameMode } from "./modes";
+import { getActiveTrail, getProgressStats, isSkinUnlocked, medalForTime, setActiveTrail } from "./progression";
 import * as hud from "./hud";
 import * as sfx from "./audio";
 import * as fx from "./features";
@@ -42,6 +44,8 @@ const TMP_PAD = new Vector3();
 let RAY: RAPIER.Ray;
 
 let physicsWorld: RAPIER.World;
+let activeMode: GameMode = "classic";
+let starBlockCooldown = 0;
 let best: BestRecord = { time: 0, stars: 0 };
 let progressS = 1.2;
 let checkpointIdx = 0;
@@ -67,9 +71,9 @@ const pausedVel = new Vector3();
 const pausedAng = new Vector3();
 let hasPausedPose = false;
 
-function readBest(courseId: string): BestRecord {
+function readBest(courseId: string, mode: GameMode = activeMode): BestRecord {
   try {
-    const raw = localStorage.getItem(`${courseId}.best.v1`);
+    const raw = localStorage.getItem(bestKey(courseId, mode));
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<BestRecord>;
       return { time: Number(parsed.time) || 0, stars: Number(parsed.stars) || 0 };
@@ -78,19 +82,25 @@ function readBest(courseId: string): BestRecord {
   return { time: 0, stars: 0 };
 }
 
-function writeBest(courseId: string, rec: BestRecord): void {
+function writeBest(courseId: string, rec: BestRecord, mode: GameMode = activeMode): void {
   best = { ...rec };
-  try { localStorage.setItem(`${courseId}.best.v1`, JSON.stringify(rec)); } catch { /* ignore */ }
+  try { localStorage.setItem(bestKey(courseId, mode), JSON.stringify(rec)); } catch { /* ignore */ }
 }
 
 function medalFor(courseId: string, time: number): MedalKind {
-  if (time <= 0) return "none";
-  const c = COURSES.find((i) => i.id === courseId) ?? currentCourse();
-  if (time <= c.medal.platinum) return "platinum";
-  if (time <= c.medal.gold) return "gold";
-  if (time <= c.medal.silver) return "silver";
-  if (time <= c.medal.bronze) return "bronze";
-  return "none";
+  return medalForTime(courseId, time);
+}
+
+function applyModeEffects(): void {
+  const isMirror = activeMode === "mirror";
+  setMirrorInput(isMirror);
+  const canvas = document.getElementById("game-canvas");
+  if (canvas) canvas.classList.toggle("mirror", isMirror);
+}
+
+function refreshActiveTrail(): void {
+  const tr = getActiveTrail();
+  setTrailStyle(tr.from, tr.to, Boolean(tr.rainbow));
 }
 
 let courseSwitchSeq = 0;
@@ -106,8 +116,9 @@ function applyLoadedCourse(id: string): void {
   bumperCooldown = c.bumpers.map(() => 0);
   sweeperCooldown = c.sweepers.map(() => 0);
   ringUsed = c.boostRings.map(() => false);
-  best = readBest(c.id);
-  ghost.loadGhost(c.id);
+  best = readBest(c.id, activeMode);
+  ghost.loadGhost(c.id, activeMode);
+  applyModeEffects();
   game.courseId = c.id;
   game.courseTitle = c.title;
   game.starsTotal = c.stars.length;
@@ -459,10 +470,10 @@ function finishRun(): void {
   const medal = medalFor(c.id, game.finalTime);
   game.medal = medal;
   game.newBest = best.time === 0 || game.finalTime < best.time;
-  if (game.newBest) writeBest(c.id, { time: game.finalTime, stars: game.stars });
+  if (game.newBest) writeBest(c.id, { time: game.finalTime, stars: game.stars }, activeMode);
   if (game.newBest || !ghost.hasGhost()) {
     marblePosition(POS);
-    ghost.saveGhostBest(c.id, POS, marbleMesh.quaternion);
+    ghost.saveGhostBest(c.id, POS, marbleMesh.quaternion, activeMode);
   }
   ghost.hideGhost();
   game.bestTime = best.time;
@@ -565,7 +576,23 @@ function frameUpdate(dt: number): void {
       }
     }
 
-    if (progressS >= c.finishS) finishRun();
+    if (starBlockCooldown > 0) starBlockCooldown -= dt;
+    if (progressS >= c.finishS) {
+      if (activeMode === "stars" && game.stars < c.stars.length) {
+        if (starBlockCooldown <= 0) {
+          starBlockCooldown = 1.1;
+          const v = marbleBody.linvel();
+          flatForwardAt(c, c.finishS, FWD);
+          marbleBody.setLinvel({ x: -FWD.x * Math.max(4.5, Math.hypot(v.x, v.z) * 0.55), y: Math.max(1.2, v.y), z: -FWD.z * Math.max(4.5, Math.hypot(v.x, v.z) * 0.55) }, true);
+          sfx.bonk();
+          haptics.hit();
+          addCameraShake(0.14);
+          hud.toast(`NEED ALL ${c.stars.length} STARS (${game.stars}/${c.stars.length})`, "warn");
+        }
+      } else {
+        finishRun();
+      }
+    }
   } else if (game.phase === "finished") {
     finishHold += dt;
     marblePosition(POS);
@@ -597,6 +624,11 @@ export function initGame(world: RAPIER.World): void {
   physicsWorld = world;
   RAY = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
   createMarblePhysics(world);
+  // Ensure locked saved skin falls back safely to Cobalt if progression changed.
+  if (!isSkinUnlocked(getMarbleSkin(), getProgressStats()).unlocked) {
+    setMarbleSkin("cobalt");
+  }
+  refreshActiveTrail();
   applyLoadedCourse("skyrail");
   prefetchOtherWorlds();
 
@@ -608,6 +640,20 @@ export function initGame(world: RAPIER.World): void {
   hud.hudActions.onTogglePause = () => { if (game.phase === "running") { sfx.unlockAudio(); setPaused(!game.paused); } };
   hud.hudActions.onToggleMute = () => { sfx.unlockAudio(); game.muted = sfx.toggleMute(); hud.refreshMute(); };
   hud.hudActions.onSelectCourse = (id) => { if (game.phase === "title") { sfx.unlockAudio(); sfx.click(); void selectCourse(id); } };
+  hud.hudActions.onSelectMode = (mode) => {
+    if (game.phase === "title" && activeMode !== mode) {
+      sfx.unlockAudio();
+      sfx.click();
+      haptics.tap();
+      activeMode = mode;
+      best = readBest(currentCourse().id, activeMode);
+      ghost.loadGhost(currentCourse().id, activeMode);
+      game.bestTime = best.time;
+      game.bestStars = best.stars;
+      applyModeEffects();
+      hud.refreshTrackSelection();
+    }
+  };
   hud.hudActions.onNextCourse = () => {
     if (game.phase === "finished" && !switchingCourse) {
       sfx.unlockAudio(); sfx.click();
@@ -618,8 +664,36 @@ export function initGame(world: RAPIER.World): void {
       });
     }
   };
-  hud.hudActions.onSelectSkin = (id) => { if (game.phase === "title") { sfx.unlockAudio(); sfx.click(); setMarbleSkin(id); hud.refreshSkinSelection(); } };
-  hud.hudActions.getCourseMedal = (id) => medalFor(id, readBest(id).time);
+  hud.hudActions.onSelectSkin = (id) => {
+    if (game.phase !== "title") return;
+    sfx.unlockAudio();
+    const check = isSkinUnlocked(id, getProgressStats());
+    if (!check.unlocked) {
+      sfx.bonk();
+      haptics.tap();
+      hud.toast(`UNLOCK: ${check.reason}`, "warn");
+      return;
+    }
+    sfx.click();
+    setMarbleSkin(id);
+    hud.refreshSkinSelection();
+  };
+  hud.hudActions.onSelectTrail = (id) => {
+    if (game.phase !== "title") return;
+    sfx.unlockAudio();
+    const res = setActiveTrail(id);
+    if (!res.ok) {
+      sfx.bonk();
+      haptics.tap();
+      hud.toast(`UNLOCK: ${res.reason ?? "Locked"}`, "warn");
+      return;
+    }
+    sfx.click();
+    refreshActiveTrail();
+    hud.refreshSkinSelection();
+  };
+  hud.hudActions.getActiveMode = () => activeMode;
+  hud.hudActions.getCourseMedal = (id) => medalFor(id, readBest(id, activeMode).time);
 
   hud.showTitle();
   hud.hideLoading();
@@ -678,6 +752,6 @@ export function initGame(world: RAPIER.World): void {
 
   // Expose tiny read-only state hook for automated smoke checks.
   (window as unknown as { __SKYRAIL__?: unknown }).__SKYRAIL__ = {
-    getState: () => ({ ...game, ghost: ghost.hasGhost(), pos: POS.toArray() }),
+    getState: () => ({ ...game, mode: activeMode, ghost: ghost.hasGhost(), pos: POS.toArray() }),
   };
 }

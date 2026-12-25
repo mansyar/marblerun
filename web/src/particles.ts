@@ -193,12 +193,32 @@ export function burst(
 }
 
 let trailAcc = 0;
+let trailFrom = 0x9fe8ff;
+let trailTo = 0xffffff;
+let trailRainbow = false;
+let trailHue = 0;
+const RAINBOW_COL = new Color();
+
+export function setTrailStyle(fromHex: number, toHex: number, rainbow: boolean = false): void {
+  trailFrom = fromHex;
+  trailTo = toHex;
+  trailRainbow = rainbow;
+}
+
 export function updateParticles(dt: number, marblePos: Vector3, speed: number, grounded: boolean): void {
   if (grounded && speed > 4.5) {
     const rate = Math.min(28, (speed - 4.5) * 4.5);
     trailAcc += dt * rate;
     while (trailAcc >= 1) {
       trailAcc -= 1;
+      let cFrom = trailFrom;
+      let cTo = trailTo;
+      if (trailRainbow) {
+        trailHue = (trailHue + 0.085) % 1;
+        RAINBOW_COL.setHSL(trailHue, 0.92, 0.65);
+        cFrom = RAINBOW_COL.getHex();
+        cTo = 0xffffff;
+      }
       spawn(
         marblePos.x + (Math.random() - 0.5) * 0.14,
         marblePos.y + (Math.random() - 0.5) * 0.1,
@@ -206,13 +226,13 @@ export function updateParticles(dt: number, marblePos: Vector3, speed: number, g
         (Math.random() - 0.5) * 0.35,
         0.25 + Math.random() * 0.25,
         (Math.random() - 0.5) * 0.35,
-        0.16,
-        0.14,
+        0.18,
+        0.15,
         0,
         0.4,
         1.5,
-        0x9fe8ff,
-        0xffffff,
+        cFrom,
+        cTo,
       );
     }
   } else {
