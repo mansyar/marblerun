@@ -1,12 +1,10 @@
-const CACHE_NAME = "skyrail-v4";
+const CACHE_NAME = "skyrail-v5";
 const CORE_ASSETS = [
   "/",
   "/index.html",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
-  "/assets/models/world.glb",
-  "/assets/models/props.glb",
   "/assets/textures/particles/soft.png",
   "/assets/textures/materials/ceramic/base_color.jpg",
   "/assets/textures/materials/ceramic/normal.jpg",
@@ -57,9 +55,22 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Stale-while-revalidate for unhashed GLBs/textures/manifest so re-baked assets refresh cleanly.
+  // Stale-while-revalidate only for unhashed textures/manifest.
+  // Versioned GLBs (?v=<hash>) use cache-first below; unversioned GLBs use network-first so JS/GLB can never skew.
+  const isModel = url.pathname.startsWith("/assets/models/");
+  if (isModel && !url.searchParams.has("v")) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          putInCache(req, res);
+          return res;
+        })
+        .catch(() => caches.match(req)),
+    );
+    return;
+  }
+
   const isMutableAsset =
-    url.pathname.startsWith("/assets/models/") ||
     url.pathname.startsWith("/assets/textures/") ||
     url.pathname === "/manifest.webmanifest";
 

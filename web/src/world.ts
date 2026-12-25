@@ -88,13 +88,18 @@ const loadingWorlds = new Map<string, Promise<LoadedWorld>>();
 let activeCollider: RAPIER.Collider | null = null;
 let activeId = "";
 
+function versionedGlbUrl(file: string): string {
+  const ver = typeof __GLB_VERSIONS__ === "object" && __GLB_VERSIONS__ ? __GLB_VERSIONS__[file] : "";
+  return ver ? `/assets/models/${file}?v=${ver}` : `/assets/models/${file}`;
+}
+
 const WORLD_URLS: Record<string, string> = {
-  skyrail: "/assets/models/world.glb",
-  sunspire: "/assets/models/sunspire.glb",
-  cloudbreak: "/assets/models/cloudbreak.glb",
-  frostpeak: "/assets/models/frostpeak.glb",
-  lantern: "/assets/models/lantern.glb",
-  stormfront: "/assets/models/stormfront.glb",
+  skyrail: versionedGlbUrl("world.glb"),
+  sunspire: versionedGlbUrl("sunspire.glb"),
+  cloudbreak: versionedGlbUrl("cloudbreak.glb"),
+  frostpeak: versionedGlbUrl("frostpeak.glb"),
+  lantern: versionedGlbUrl("lantern.glb"),
+  stormfront: versionedGlbUrl("stormfront.glb"),
 };
 
 function loadWorld(id: string): Promise<LoadedWorld> {
@@ -158,7 +163,7 @@ function loadWorld(id: string): Promise<LoadedWorld> {
 export async function preloadAssets(onProgress?: (label: string) => void): Promise<void> {
   onProgress?.("Loading Skyrail...");
   const [props] = await Promise.all([
-    loadGltf("/assets/models/props.glb"),
+    loadGltf(versionedGlbUrl("props.glb")),
     loadWorld("skyrail"),
   ]);
   propsScene = props;

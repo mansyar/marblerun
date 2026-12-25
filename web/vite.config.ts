@@ -1,11 +1,28 @@
+import fs from "node:fs";
+import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
+function computeGlbVersions(): Record<string, string> {
+  const out: Record<string, string> = {};
+  const modelsDir = path.resolve(rootDir, "../assets/models");
+  if (!fs.existsSync(modelsDir)) return out;
+  for (const name of fs.readdirSync(modelsDir)) {
+    if (!name.endsWith(".glb")) continue;
+    const buf = fs.readFileSync(path.join(modelsDir, name));
+    out[name] = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 8);
+  }
+  return out;
+}
+
 export default defineConfig({
   base: "/",
+  define: {
+    __GLB_VERSIONS__: JSON.stringify(computeGlbVersions()),
+  },
   resolve: {
     alias: {
       three: path.resolve(rootDir, "node_modules/three"),

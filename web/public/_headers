@@ -3,7 +3,7 @@
   Referrer-Policy: strict-origin-when-cross-origin
 
 /assets/models/*
-  Cache-Control: public, max-age=86400, must-revalidate
+  Cache-Control: public, max-age=60, must-revalidate
 
 /assets/textures/*
   Cache-Control: public, max-age=86400, must-revalidate
