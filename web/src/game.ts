@@ -16,7 +16,7 @@ import {
 } from "../../src/settings";
 import { BestRecord, game, MedalKind } from "../../src/game/state";
 import { COURSES, COURSE_STEP, currentCourse, flatForwardAt, flatRightAt, sampleAt, setCourse } from "../../src/track/course";
-import { applyCourseMood, onWebGLContextState, renderer, scene, skyDome, updateSunFollow, webglLost } from "./environment";
+import { applyCourseMood, onWebGLContextState, renderer, scene, setLightningFlash, skyDome, updateSunFollow, webglLost } from "./environment";
 import { applyLandmarkMood } from "./landmarks";
 import { activateCourseWorld, ensureWorldLoaded, prefetchOtherWorlds } from "./world";
 import { createMarblePhysics, getMarbleSkin, holdMarble, marbleBody, marbleCollider, marbleMesh, marblePosition, placeMarble, setMarbleSkin, syncMarbleSun, syncMarbleVisual } from "./marble";
@@ -27,6 +27,7 @@ import { haptics } from "./haptics";
 import { setWakeLockWanted } from "./wakelock";
 import { bestKey, GameMode } from "./modes";
 import { getActiveTrail, getProgressStats, isSkinUnlocked, medalForTime, setActiveTrail } from "./progression";
+import { setWeather, updateWeather } from "./weather";
 import * as hud from "./hud";
 import * as sfx from "./audio";
 import * as fx from "./features";
@@ -111,8 +112,9 @@ function applyLoadedCourse(id: string): void {
   activateCourseWorld(physicsWorld, c.id);
   applyCourseMood(c.mood);
   applyLandmarkMood(c.mood);
+  setWeather(c.weather);
   syncMarbleSun();
-  fx.rebuildCourseFeatures();
+  fx.rebuildCourseFeatures(physicsWorld);
   bumperCooldown = c.bumpers.map(() => 0);
   sweeperCooldown = c.sweepers.map(() => 0);
   ringUsed = c.boostRings.map(() => false);
@@ -744,6 +746,8 @@ export function initGame(world: RAPIER.World): void {
     frameUpdate(dt);
     marblePosition(POS);
     updateCamera(rawDt, POS, progressS, game.speed, game.phase === "running" ? steerSmooth : 0, lowBlend);
+    const flash = updateWeather(rawDt, gameCamera.position);
+    setLightningFlash(flash);
     skyDome.position.copy(gameCamera.position);
     updateSunFollow(POS);
     if (!webglLost) renderer.render(scene, gameCamera);

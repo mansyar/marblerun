@@ -1,7 +1,9 @@
 import {
     buildCloudbreakGeometry,
     buildFrostpeakGeometry,
+    buildLanternGeometry,
     buildSkyrailGeometry,
+    buildStormfrontGeometry,
     buildSunspireGeometry,
     CenterSample,
     COL_CORAL,
@@ -108,6 +110,22 @@ export type IceZoneDef = {
     s1: number;
 };
 
+export type MovingPlatformDef = {
+    index: number;
+    s: number;
+    len: number;
+    width: number;
+    amp: number;
+    speed: number;
+    phase: number;
+    axis: "lateral" | "vertical";
+    x: number;
+    y: number;
+    z: number;
+};
+
+export type CourseWeather = "none" | "rain" | "lanterns";
+
 export type MedalTimes = {
     platinum: number;
     gold: number;
@@ -152,6 +170,8 @@ export type Course = {
     sweepers: SweeperDef[];
     boostRings: BoostRingDef[];
     iceZones: IceZoneDef[];
+    platforms: MovingPlatformDef[];
+    weather: CourseWeather;
     gaps: GapDef[];
     /** Spans with a low ceiling (the spiral) where the camera ducks down. */
     lowCeiling: Span[];
@@ -234,6 +254,44 @@ const MOOD_FROST: CourseMood = {
     titleAccent: "rgba(22, 152, 198, 0.95)",
 };
 
+const MOOD_LANTERN: CourseMood = {
+    zenith: 0x0a102c,
+    horizon: 0x4b4273,
+    nadir: 0x362d54,
+    fog: 0x463d69,
+    sunColor: [1.0, 0.84, 0.52],
+    sunDir: [-0.32, 0.46, 0.62],
+    cloudLit: 0x9b7aa3,
+    cloudShade: 0x3b355c,
+    cloudDeep: 0x1d1a38,
+    sunLightColor: 0xffd79e,
+    sunLightIntensity: 2.65,
+    hemiSky: 0x8d83c9,
+    hemiGround: 0x453048,
+    landmarkColor: 0x625a94,
+    landmarkAccent: 0xffb857,
+    titleAccent: "rgba(224, 134, 42, 0.95)",
+};
+
+const MOOD_STORM: CourseMood = {
+    zenith: 0x182230,
+    horizon: 0x637a91,
+    nadir: 0x4d6278,
+    fog: 0x60788f,
+    sunColor: [0.82, 0.91, 1.0],
+    sunDir: [0.42, 0.52, -0.48],
+    cloudLit: 0xb7cadc,
+    cloudShade: 0x4c6278,
+    cloudDeep: 0x2a394a,
+    sunLightColor: 0xd4e6fa,
+    sunLightIntensity: 2.35,
+    hemiSky: 0x9bb6d1,
+    hemiGround: 0x3a4857,
+    landmarkColor: 0x7b93ab,
+    landmarkAccent: 0x4cc4e0,
+    titleAccent: "rgba(46, 138, 178, 0.95)",
+};
+
 type RawFeatureSpec = {
     title: string;
     subtitle: string;
@@ -249,6 +307,8 @@ type RawFeatureSpec = {
     sweepers: Array<{ s: number; speed: number; phase: number; maxAngleDeg: number }>;
     boostRings?: Array<{ s: number; lift: number; radius?: number }>;
     iceZones?: IceZoneDef[];
+    platforms?: Array<{ s: number; len: number; width: number; amp: number; speed: number; phase?: number; axis: "lateral" | "vertical" }>;
+    weather?: CourseWeather;
 };
 
 function composeCourse(geo: TrackGeometry, spec: RawFeatureSpec): Course {
@@ -270,6 +330,8 @@ function composeCourse(geo: TrackGeometry, spec: RawFeatureSpec): Course {
         sweepers: [],
         boostRings: [],
         iceZones: spec.iceZones ?? [],
+        platforms: [],
+        weather: spec.weather ?? "none",
         gaps: geo.gaps,
         lowCeiling: geo.lowCeiling,
         medal: spec.medal,
@@ -304,6 +366,24 @@ function composeCourse(geo: TrackGeometry, spec: RawFeatureSpec): Course {
         const rg = rings[i]!;
         const p = trackPoint(course, rg.s, 0, rg.lift);
         course.boostRings.push({ index: i, s: rg.s, lift: rg.lift, radius: rg.radius ?? 0.95, x: p.x, y: p.y, z: p.z });
+    }
+    const plats = spec.platforms ?? [];
+    for (let i = 0; i < plats.length; i += 1) {
+        const pl = plats[i]!;
+        const p = trackPoint(course, pl.s, 0, -0.08);
+        course.platforms.push({
+            index: i,
+            s: pl.s,
+            len: pl.len,
+            width: pl.width,
+            amp: pl.amp,
+            speed: pl.speed,
+            phase: pl.phase ?? 0,
+            axis: pl.axis,
+            x: p.x,
+            y: p.y,
+            z: p.z,
+        });
     }
     return course;
 }
@@ -466,12 +546,95 @@ export function createFrostpeak(): Course {
     });
 }
 
+export function createLantern(): Course {
+    const { geo, marks: m } = buildLanternGeometry();
+    return composeCourse(geo, {
+        title: "Lantern Night",
+        subtitle: "Drifting bridges under warm lanterns",
+        mood: MOOD_LANTERN,
+        weather: "lanterns",
+        startS: m.startS!,
+        finishS: m.finishS!,
+        medal: { platinum: 19.0, gold: 22.0, silver: 31.0, bronze: 46.0 },
+        checkpoints: [m.cp1!, m.cp2!, m.cp3!, m.cp4!],
+        stars: [
+            { s: m.star0!, lateral: 0.0, lift: 0.95 },
+            { s: m.star1!, lateral: 0.35, lift: 0.8 },
+            { s: m.star2!, lateral: 0.0, lift: 1.5 },
+            { s: m.star3!, lateral: -0.35, lift: 0.8 },
+            { s: m.star4!, lateral: 0.0, lift: 0.85 },
+        ],
+        boosts: [
+            { s0: m.boost1!, s1: m.boost1! + 3.4 },
+            { s0: m.boost2!, s1: m.boost2! + 3.4 },
+        ],
+        bumpers: [
+            { s: m.bumper0!, lateral: 0.33, radius: 0.16 },
+            { s: m.bumper1!, lateral: -0.33, radius: 0.16 },
+        ],
+        jumpPads: [{ s: m.jp0!, power: 3.1 }],
+        sweepers: [
+            { s: m.sw0!, speed: 2.15, phase: 0.0, maxAngleDeg: 23 },
+            { s: m.sw1!, speed: 2.5, phase: Math.PI * 0.65, maxAngleDeg: 24 },
+        ],
+        boostRings: [{ s: m.ring0!, lift: 1.4, radius: 1.05 }],
+        iceZones: [{ s0: m.ice0s!, s1: m.ice0e! }],
+        platforms: [{ s: m.plat0!, len: 3.6, width: 1.9, amp: 0.85, speed: 1.25, phase: 0.0, axis: "lateral" }],
+    });
+}
+
+export function createStormfront(): Course {
+    const { geo, marks: m } = buildStormfrontGeometry();
+    return composeCourse(geo, {
+        title: "Stormfront",
+        subtitle: "Rain, lightning, and wet-track drifts",
+        mood: MOOD_STORM,
+        weather: "rain",
+        startS: m.startS!,
+        finishS: m.finishS!,
+        medal: { platinum: 18.5, gold: 21.5, silver: 30.5, bronze: 45.5 },
+        checkpoints: [m.cp1!, m.cp2!, m.cp3!, m.cp4!],
+        stars: [
+            { s: m.star0!, lateral: 0.0, lift: 0.8 },
+            { s: m.star1!, lateral: 0.0, lift: 1.5 },
+            { s: m.star2!, lateral: -0.35, lift: 0.8 },
+            { s: m.star3!, lateral: 0.35, lift: 0.8 },
+            { s: m.star4!, lateral: 0.0, lift: 1.35 },
+        ],
+        boosts: [
+            { s0: m.boost1!, s1: m.boost1! + 3.4 },
+            { s0: m.boost2!, s1: m.boost2! + 3.2 },
+        ],
+        bumpers: [
+            { s: m.bumper0!, lateral: 0.33, radius: 0.16 },
+            { s: m.bumper1!, lateral: -0.33, radius: 0.16 },
+            { s: m.bumper2!, lateral: 0.33, radius: 0.16 },
+        ],
+        jumpPads: [],
+        sweepers: [
+            { s: m.sw0!, speed: 2.3, phase: 0.0, maxAngleDeg: 24 },
+            { s: m.sw1!, speed: 2.6, phase: Math.PI * 0.75, maxAngleDeg: 24 },
+        ],
+        boostRings: [
+            { s: m.ring0!, lift: 1.4, radius: 1.05 },
+            { s: m.ring1!, lift: 1.3, radius: 1.05 },
+        ],
+        iceZones: [
+            { s0: m.ice0s!, s1: m.ice0e! },
+            { s0: m.ice1s!, s1: m.ice1e! },
+        ],
+        platforms: [{ s: m.plat0!, len: 3.9, width: 1.95, amp: 0.42, speed: 1.4, phase: 0.0, axis: "vertical" }],
+    });
+}
+
 export const skyrail: Course = createSkyrail();
 export const sunspire: Course = createSunspire();
 export const cloudbreak: Course = createCloudbreak();
 export const frostpeak: Course = createFrostpeak();
+export const lantern: Course = createLantern();
+export const stormfront: Course = createStormfront();
 
-export const COURSES: Course[] = [skyrail, sunspire, cloudbreak, frostpeak];
+export const COURSES: Course[] = [skyrail, sunspire, cloudbreak, frostpeak, lantern, stormfront];
 
 let activeCourse: Course = skyrail;
 

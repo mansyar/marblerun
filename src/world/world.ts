@@ -22,6 +22,10 @@ function loadGltfScene(id: string): Object3D {
             return assets.gltf("assets/models/cloudbreak.glb").scene;
         case "frostpeak":
             return assets.gltf("assets/models/frostpeak.glb").scene;
+        case "lantern":
+            return assets.gltf("assets/models/lantern.glb").scene;
+        case "stormfront":
+            return assets.gltf("assets/models/stormfront.glb").scene;
         default:
             return assets.gltf("assets/models/world.glb").scene;
     }

@@ -1,4 +1,5 @@
-import { Group, Material, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, Vector3 } from "three";
+import RAPIER from "@dimforge/rapier3d-compat";
+import { BoxGeometry, Group, Material, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, Quaternion, Vector3 } from "three";
 import { currentCourse, sampleAt, trackPoint } from "../../src/track/course";
 import { scene } from "./environment";
 import { propsScene } from "./world";
@@ -16,6 +17,8 @@ const postMat = new MeshPhysicalMaterial({ color: 0xfff1d6, roughness: 0.3, meta
 const springMat = new MeshStandardMaterial({ color: 0x2ee6b8, metalness: 0.1, roughness: 0.26, emissive: 0x16c99b, emissiveIntensity: 1.05 });
 const iceStripMat = new MeshPhysicalMaterial({ color: 0xbaf6ff, roughness: 0.08, metalness: 0.05, emissive: 0x45d4ff, emissiveIntensity: 0.35, transparent: true, opacity: 0.46, depthWrite: false });
 const iceTileGeo = new PlaneGeometry(0.62, 1.36);
+const platDeckMat = new MeshStandardMaterial({ color: 0x3b4d66, roughness: 0.32, metalness: 0.38, emissive: 0x162436, emissiveIntensity: 0.35 });
+const platRailMat = new MeshStandardMaterial({ color: 0x7ef2ff, roughness: 0.22, metalness: 0.1, emissive: 0x38d8ff, emissiveIntensity: 1.05 });
 
 function findNode(name: string): Object3D {
   const found = propsScene.getObjectByName(name);
@@ -65,8 +68,29 @@ const bumpers: Array<{ root: Group; pop: number }> = [];
 const jumpPads: Array<{ disc: Object3D | undefined; pop: number }> = [];
 const boostRings: Array<{ root: Group; spinner: Group; pop: number; used: boolean }> = [];
 const sweepers: Array<{ pivot: Object3D | undefined; paddle: Object3D | undefined; speed: number; phase: number; maxAngleRad: number; angVel: number }> = [];
+const platforms: Array<{
+  root: Group;
+  body: RAPIER.RigidBody;
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+  rx: number;
+  rz: number;
+  amp: number;
+  speed: number;
+  phase: number;
+  axis: "lateral" | "vertical";
+}> = [];
+let platWorldRef: RAPIER.World | null = null;
 
-export function rebuildCourseFeatures(): void {
+export function rebuildCourseFeatures(physicsWorld?: RAPIER.World): void {
+  if (physicsWorld) platWorldRef = physicsWorld;
+  if (platWorldRef) {
+    for (const pl of platforms) {
+      platWorldRef.removeRigidBody(pl.body);
+    }
+  }
+  platforms.length = 0;
   while (propsRoot.children.length > 0) propsRoot.remove(propsRoot.children[propsRoot.children.length - 1]);
   stars.length = 0;
   checkpoints.length = 0;
@@ -195,6 +219,43 @@ export function rebuildCourseFeatures(): void {
     propsRoot.add(root);
     sweepers.push({ pivot, paddle, speed: sw.speed, phase: sw.phase, maxAngleRad: (sw.maxAngleDeg * Math.PI) / 180, angVel: 0 });
   }
+
+  for (const pl of c.platforms) {
+    const sm = sampleAt(c, pl.s);
+    const flatLen = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+    const yaw = Math.atan2(-sm.tz, sm.tx);
+    const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw);
+    const rx = -sm.tz / flatLen;
+    const rz = sm.tx / flatLen;
+
+    const root = new Group();
+    const deck = new Mesh(new BoxGeometry(pl.len, 0.16, pl.width), platDeckMat);
+    deck.receiveShadow = true;
+    deck.castShadow = true;
+    const railL = new Mesh(new BoxGeometry(pl.len, 0.12, 0.08), platRailMat);
+    railL.position.set(0, 0.12, pl.width * 0.5 - 0.04);
+    const railR = railL.clone();
+    railR.position.z = -(pl.width * 0.5 - 0.04);
+    root.add(deck, railL, railR);
+    root.position.set(pl.x, pl.y, pl.z);
+    root.quaternion.copy(q);
+    propsRoot.add(root);
+
+    if (platWorldRef) {
+      const body = platWorldRef.createRigidBody(
+        RAPIER.RigidBodyDesc.kinematicPositionBased()
+          .setTranslation(pl.x, pl.y, pl.z)
+          .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }),
+      );
+      platWorldRef.createCollider(
+        RAPIER.ColliderDesc.cuboid(pl.len * 0.5, 0.08, pl.width * 0.5)
+          .setFriction(0.75)
+          .setRestitution(0.02),
+        body,
+      );
+      platforms.push({ root, body, baseX: pl.x, baseY: pl.y, baseZ: pl.z, rx, rz, amp: pl.amp, speed: pl.speed, phase: pl.phase, axis: pl.axis });
+    }
+  }
 }
 
 export const isStarTaken = (i: number) => stars[i]?.taken ?? true;
@@ -285,12 +346,20 @@ export function resetFeatures(): void {
       sw.pivot.updateMatrixWorld(true);
     }
   }
+  for (const pl of platforms) {
+    const off = Math.sin(pl.phase) * pl.amp;
+    const px = pl.axis === "lateral" ? pl.baseX + pl.rx * off : pl.baseX;
+    const py = pl.axis === "vertical" ? pl.baseY + off : pl.baseY;
+    const pz = pl.axis === "lateral" ? pl.baseZ + pl.rz * off : pl.baseZ;
+    pl.root.position.set(px, py, pz);
+    pl.body.setTranslation({ x: px, y: py, z: pz }, true);
+  }
 }
 
 let spinTime = 0;
 let sweeperTime = 0;
 
-/** Advances sweeper pendulums on the fixed physics clock so hits are frame-rate independent. */
+/** Advances sweeper pendulums & kinematic platforms on the fixed physics clock. */
 export function stepSweepers(dt: number): void {
   sweeperTime += dt;
   for (const sw of sweepers) {
@@ -300,6 +369,14 @@ export function stepSweepers(dt: number): void {
       sw.pivot.rotation.x = ang;
       sw.pivot.updateMatrixWorld(true);
     }
+  }
+  for (const pl of platforms) {
+    const off = Math.sin(sweeperTime * pl.speed + pl.phase) * pl.amp;
+    const px = pl.axis === "lateral" ? pl.baseX + pl.rx * off : pl.baseX;
+    const py = pl.axis === "vertical" ? pl.baseY + off : pl.baseY;
+    const pz = pl.axis === "lateral" ? pl.baseZ + pl.rz * off : pl.baseZ;
+    pl.root.position.set(px, py, pz);
+    pl.body.setNextKinematicTranslation({ x: px, y: py, z: pz });
   }
 }
 

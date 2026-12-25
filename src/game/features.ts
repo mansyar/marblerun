@@ -1,4 +1,5 @@
 import {
+    BoxGeometry,
     Color,
     Group,
     Material,
@@ -7,11 +8,13 @@ import {
     MeshStandardMaterial,
     Object3D,
     PlaneGeometry,
+    Quaternion,
     Texture,
     Vector2,
     Vector3,
 } from "three";
 import { ColorSequence, NormalId, NumberRange, NumberSequence, ParticleEmitter, ParticleOrientation, assets, scene } from "clay";
+import { ColliderDesc, RigidBody, RigidBodyDesc, world } from "clay/physics";
 import { currentCourse, sampleAt, trackPoint } from "../track/course";
 import { marbleRoot } from "./marble";
 
@@ -30,6 +33,8 @@ const postMat = new MeshPhysicalMaterial({ color: 0xfff1d6, roughness: 0.3, meta
 const springMat = new MeshStandardMaterial({ color: 0x2ee6b8, metalness: 0.1, roughness: 0.26, emissive: 0x16c99b, emissiveIntensity: 1.4 });
 const iceStripMat = new MeshPhysicalMaterial({ color: 0xbaf6ff, roughness: 0.08, metalness: 0.05, emissive: 0x45d4ff, emissiveIntensity: 0.38, transparent: true, opacity: 0.46, depthWrite: false });
 const iceTileGeo = new PlaneGeometry(0.62, 1.36);
+const platDeckMat = new MeshStandardMaterial({ color: 0x3b4d66, roughness: 0.32, metalness: 0.38, emissive: 0x162436, emissiveIntensity: 0.35 });
+const platRailMat = new MeshStandardMaterial({ color: 0x7ef2ff, roughness: 0.22, metalness: 0.1, emissive: 0x38d8ff, emissiveIntensity: 1.25 });
 
 // ---------------------------------------------------------------------------
 // Baked props (star, chevron, gates)
@@ -167,9 +172,27 @@ const bumperVisuals: BumperVisual[] = [];
 const jumpPadVisuals: JumpPadVisual[] = [];
 const boostRingVisuals: BoostRingVisual[] = [];
 const sweeperVisuals: SweeperVisual[] = [];
+type PlatformVisual = {
+    root: Group;
+    body: RigidBody;
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    rx: number;
+    rz: number;
+    amp: number;
+    speed: number;
+    phase: number;
+    axis: "lateral" | "vertical";
+};
+const platformVisuals: PlatformVisual[] = [];
 
 /** Clears and rebuilds every star, chevron, gate and obstacle for the active course. */
 export function rebuildCourseFeatures(): void {
+    for (const pl of platformVisuals) {
+        world.removeRigidBody(pl.body);
+    }
+    platformVisuals.length = 0;
     while (coursePropsRoot.children.length > 0) {
         const child = coursePropsRoot.children[coursePropsRoot.children.length - 1]!;
         coursePropsRoot.remove(child);
@@ -309,6 +332,44 @@ export function rebuildCourseFeatures(): void {
             angVel: 0,
             flash: 0,
         });
+    }
+
+    for (const pl of c.platforms) {
+        const sm = sampleAt(c, pl.s);
+        const flatLen = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+        const yaw = Math.atan2(-sm.tz, sm.tx);
+        const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw);
+        const rx = -sm.tz / flatLen;
+        const rz = sm.tx / flatLen;
+
+        const root = new Group();
+        root.name = `platform_${pl.index}`;
+        const deck = new Mesh(new BoxGeometry(pl.len, 0.16, pl.width), platDeckMat);
+        deck.receiveShadow = true;
+        deck.castShadow = true;
+        const railL = new Mesh(new BoxGeometry(pl.len, 0.12, 0.08), platRailMat);
+        railL.position.set(0, 0.12, pl.width * 0.5 - 0.04);
+        const railR = railL.clone();
+        railR.position.z = -(pl.width * 0.5 - 0.04);
+        root.add(deck);
+        root.add(railL);
+        root.add(railR);
+        root.position.set(pl.x, pl.y, pl.z);
+        root.quaternion.copy(q);
+        coursePropsRoot.add(root);
+
+        const body = world.createRigidBody(
+            RigidBodyDesc.kinematicPositionBased()
+                .setTranslation(pl.x, pl.y, pl.z)
+                .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }),
+        );
+        world.createCollider(
+            ColliderDesc.cuboid(pl.len * 0.5, 0.08, pl.width * 0.5)
+                .setFriction(0.75)
+                .setRestitution(0.02),
+            body,
+        );
+        platformVisuals.push({ root, body, baseX: pl.x, baseY: pl.y, baseZ: pl.z, rx, rz, amp: pl.amp, speed: pl.speed, phase: pl.phase, axis: pl.axis });
     }
 }
 
@@ -715,6 +776,14 @@ export function updateFeatures(dt: number, speed: number, grounded: boolean): vo
             sw.pivot.rotation.x = sw.angle;
             sw.pivot.updateMatrixWorld(true);
         }
+    }
+    for (const pl of platformVisuals) {
+        const off = Math.sin(spinTime * pl.speed + pl.phase) * pl.amp;
+        const px = pl.axis === "lateral" ? pl.baseX + pl.rx * off : pl.baseX;
+        const py = pl.axis === "vertical" ? pl.baseY + off : pl.baseY;
+        const pz = pl.axis === "lateral" ? pl.baseZ + pl.rz * off : pl.baseZ;
+        pl.root.position.set(px, py, pz);
+        pl.body.setNextKinematicTranslation({ x: px, y: py, z: pz });
     }
     for (const cp of checkpointVisuals) {
         if (cp.passed) {

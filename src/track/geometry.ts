@@ -509,3 +509,117 @@ export function buildFrostpeakGeometry(): { geo: TrackGeometry; marks: Record<st
 
     return { geo: b.build("frostpeak"), marks: m };
 }
+
+export function buildLanternGeometry(): { geo: TrackGeometry; marks: Record<string, number> } {
+    const b = new GeometryBuilder(16);
+    const m: Record<string, number> = {};
+    m.startS = 1.2;
+
+    b.straight(5.4, 0, "linear", COL_CREAM);
+    b.arc(-50, 6.2, -0.9, "smooth", COL_CORAL);
+    m.bumper0 = b.s - 2.6;
+    m.boost1 = b.s + 0.35;
+    b.straight(4.2, -0.2, "linear", COL_SUN);
+    m.star0 = b.s + 1.5;
+    m.plat0 = b.s + 2.0;
+    b.gap(4.0, -0.15);
+
+    b.straight(5.6, -0.7, "early", COL_CREAM);
+    m.cp1 = b.s + 0.3;
+    b.arc(45, 5.8, -0.6, "linear", COL_SUN);
+    m.cp2 = b.s + 0.25;
+
+    m.helixStart = b.s;
+    m.bumper1 = b.s + 10.5;
+    m.star1 = b.s + 14.5;
+    b.arc(360, 4.4, -3.2, "smooth", COL_LILAC);
+    b.lowCeiling(m.helixStart - 0.6, b.s + 0.4);
+
+    m.cp3 = b.s + 0.5;
+    m.jp0 = b.s + 1.8;
+    b.straight(4.4, -0.2, "linear", COL_CORAL);
+    b.straight(2.4, 0.55, "late", COL_SUN);
+    m.ring0 = b.s + 1.7;
+    m.star2 = b.s + 1.7;
+    b.gap(3.4, -0.5);
+
+    b.straight(6.0, -0.9, "early", COL_CREAM);
+    m.ice0s = b.s;
+    m.sw0 = b.s + 2.2;
+    b.straight(5.2, -0.6, "linear", COL_SUN);
+    m.sw1 = b.s + 2.4;
+    m.star3 = b.s + 3.2;
+    b.straight(5.4, -0.6, "linear", COL_CORAL);
+    m.ice0e = b.s;
+
+    m.cp4 = b.s + 0.2;
+    b.straight(8.0, -3.2, "smooth", COL_LILAC);
+    m.boost2 = b.s + 0.6;
+    b.straight(5.2, -0.4, "linear", COL_SUN);
+    m.star4 = b.s + 1.8;
+    m.finishS = b.s + 5.6;
+    b.straight(12.2, -0.3, "linear", COL_CREAM);
+
+    return { geo: b.build("lantern"), marks: m };
+}
+
+export function buildStormfrontGeometry(): { geo: TrackGeometry; marks: Record<string, number> } {
+    const b = new GeometryBuilder(17);
+    const m: Record<string, number> = {};
+    m.startS = 1.2;
+
+    b.straight(5.2, 0, "linear", COL_TEAL);
+    m.ice0s = b.s;
+    m.star0 = b.s + 3.0;
+    b.straight(7.2, -2.0, "smooth", COL_LILAC);
+    m.ice0e = b.s;
+
+    m.boost1 = b.s + 0.35;
+    b.straight(4.2, -0.2, "linear", COL_TEAL);
+    b.straight(2.6, 0.6, "late", COL_MINT);
+    m.ring0 = b.s + 1.8;
+    m.star1 = b.s + 1.8;
+    b.gap(3.6, -0.5);
+
+    b.straight(5.2, -0.6, "early", COL_CREAM);
+    m.cp1 = b.s + 0.3;
+    m.plat0 = b.s + 2.1;
+    b.gap(4.2, -0.2);
+
+    b.straight(5.8, -0.7, "early", COL_TEAL);
+    m.cp2 = b.s + 0.3;
+    b.arc(-44, 5.4, -0.45, "linear", COL_MINT);
+    m.bumper0 = b.s + 2.0;
+    b.straight(4.6, -0.6, "linear", COL_TEAL);
+    m.bumper1 = b.s + 2.0;
+    b.arc(44, 5.4, -0.45, "linear", COL_LILAC);
+
+    m.helixStart = b.s;
+    m.bumper2 = b.s + 10.0;
+    m.star2 = b.s + 14.0;
+    b.arc(-360, 4.3, -3.3, "smooth", COL_TEAL);
+    b.lowCeiling(m.helixStart - 0.6, b.s + 0.4);
+
+    m.cp3 = b.s + 0.5;
+    m.ice1s = b.s + 0.6;
+    m.sw0 = b.s + 2.2;
+    b.straight(5.4, -0.5, "linear", COL_MINT);
+    m.sw1 = b.s + 2.6;
+    m.star3 = b.s + 3.2;
+    b.straight(5.6, -0.6, "linear", COL_TEAL);
+    m.ice1e = b.s;
+
+    m.cp4 = b.s + 0.25;
+    b.straight(8.2, -3.4, "smooth", COL_LILAC);
+    m.boost2 = b.s + 0.6;
+    b.straight(4.4, -0.3, "linear", COL_TEAL);
+    b.straight(2.4, 0.45, "late", COL_MINT);
+    m.ring1 = b.s + 1.4;
+    m.star4 = b.s + 1.4;
+    b.gap(2.8, -0.45);
+
+    m.finishS = b.s + 5.6;
+    b.straight(12.4, -0.3, "linear", COL_CREAM);
+
+    return { geo: b.build("stormfront"), marks: m };
+}

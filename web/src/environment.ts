@@ -129,10 +129,27 @@ export function updateSunFollow(target: Vector3): void {
   sun.position.copy(SUN_DIRECTION).multiplyScalar(75).add(target);
 }
 
+let baseSunIntensity = 2.75;
+let baseHorizonColor = new Color(FOG_COLOR);
+const FLASH_COLOR = new Color(0xdceeff);
+
+/** Applies subtle brief lightning brightening during storm courses (0 = normal). */
+export function setLightningFlash(amount: number): void {
+  if (amount <= 0.001) {
+    sun.intensity = baseSunIntensity;
+    skyUniforms.horizon.value.copy(baseHorizonColor);
+    return;
+  }
+  const k = amount * amount;
+  sun.intensity = baseSunIntensity + k * 2.4;
+  skyUniforms.horizon.value.copy(baseHorizonColor).lerp(FLASH_COLOR, k * 0.38);
+}
+
 export function applyCourseMood(mood: CourseMood): void {
   SUN_DIRECTION.set(mood.sunDir[0], mood.sunDir[1], mood.sunDir[2]).normalize();
   skyUniforms.zenith.value.setHex(mood.zenith);
-  skyUniforms.horizon.value.setHex(mood.horizon);
+  baseHorizonColor.setHex(mood.horizon);
+  skyUniforms.horizon.value.copy(baseHorizonColor);
   skyUniforms.nadir.value.setHex(mood.nadir);
   skyUniforms.sunDir.value.copy(SUN_DIRECTION);
   skyUniforms.sunColor.value.setRGB(mood.sunColor[0], mood.sunColor[1], mood.sunColor[2]);
@@ -146,7 +163,8 @@ export function applyCourseMood(mood: CourseMood): void {
   scene.background = new Color(mood.horizon);
   scene.fog = new Fog(mood.fog, FOG_START, FOG_END);
   sun.color.setHex(mood.sunLightColor);
-  sun.intensity = mood.sunLightIntensity;
+  baseSunIntensity = mood.sunLightIntensity;
+  sun.intensity = baseSunIntensity;
   hemi.color.setHex(mood.hemiSky);
   hemi.groundColor.setHex(mood.hemiGround);
 }
