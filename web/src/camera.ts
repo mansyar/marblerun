@@ -27,6 +27,12 @@ let orbitAngle = 2.15;
 let orbitTime = 0;
 let fov = 52;
 let roll = 0;
+let shake = 0;
+
+/** Triggers a brief damped camera shake on impacts, boosts, and heavy landings. */
+export function addCameraShake(amount: number): void {
+  shake = Math.min(0.45, Math.max(shake, amount));
+}
 
 export function setCameraMode(next: CameraMode, snap: boolean): void {
   mode = next;
@@ -82,6 +88,14 @@ export function updateCamera(dt: number, marble: Vector3, s: number, speed: numb
     roll = MathUtils.damp(roll, finishView ? 0 : -steer * 0.04 * (1 - low * 0.5), 6, dt);
   }
   gameCamera.position.copy(camPos);
+  if (shake > 0.002) {
+    gameCamera.position.x += (Math.random() - 0.5) * shake;
+    gameCamera.position.y += (Math.random() - 0.5) * shake * 0.7;
+    gameCamera.position.z += (Math.random() - 0.5) * shake;
+    shake *= Math.exp(-dt * 14);
+  } else {
+    shake = 0;
+  }
   gameCamera.lookAt(camLook);
   if (Math.abs(roll) > 0.0005) gameCamera.rotateZ(roll);
   if (Math.abs(gameCamera.fov - fov) > 0.01) {

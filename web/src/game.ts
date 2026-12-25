@@ -20,9 +20,11 @@ import { applyCourseMood, onWebGLContextState, renderer, scene, skyDome, updateS
 import { applyLandmarkMood } from "./landmarks";
 import { activateCourseWorld, ensureWorldLoaded, prefetchOtherWorlds } from "./world";
 import { createMarblePhysics, holdMarble, marbleBody, marbleCollider, marbleMesh, marblePosition, placeMarble, setMarbleSkin, syncMarbleSun, syncMarbleVisual } from "./marble";
-import { gameCamera, setCameraMode, snapCamera, updateCamera } from "./camera";
-import { drive, pollInput } from "./input";
+import { addCameraShake, gameCamera, setCameraMode, snapCamera, updateCamera } from "./camera";
+import { calibrateTilt, drive, pollInput } from "./input";
 import { updateParticles } from "./particles";
+import { haptics } from "./haptics";
+import { setWakeLockWanted } from "./wakelock";
 import * as hud from "./hud";
 import * as sfx from "./audio";
 import * as fx from "./features";
@@ -51,6 +53,7 @@ let jumpBuffer = 0;
 let padLatch = -1;
 let jumpPadLatch = -1;
 let boostFlash = 0;
+let slowMoT = 0;
 let landedImpact = 0;
 let respawnGrace = 0;
 let finishHold = 0;
@@ -161,12 +164,15 @@ function beginCountdown(): void {
   sweeperCooldown.fill(0);
   ringUsed.fill(false);
   boostFlash = 0;
+  slowMoT = 0;
   jumpBuffer = 0;
   airTime = 0;
   grounded = true;
   respawnGrace = 0;
   finishHold = 0;
   lowBlend = 0;
+  calibrateTilt();
+  setWakeLockWanted(true);
   fx.resetFeatures();
   ghost.hideGhost();
   hud.hideScreens();
@@ -188,6 +194,7 @@ function setPaused(next: boolean): void {
     marbleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
     marbleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
     marbleBody.resetForces(true);
+    setWakeLockWanted(false);
     hud.showPause();
   } else {
     if (hasPausedPose) {
@@ -196,6 +203,7 @@ function setPaused(next: boolean): void {
       marbleBody.setAngvel({ x: pausedAng.x, y: pausedAng.y, z: pausedAng.z }, true);
       hasPausedPose = false;
     }
+    setWakeLockWanted(game.phase === "running" || game.phase === "countdown");
     hud.hidePause();
   }
 }
@@ -205,6 +213,8 @@ function returnToTitle(): void {
   game.paused = false;
   hasPausedPose = false;
   game.phase = "title";
+  slowMoT = 0;
+  setWakeLockWanted(false);
   fx.resetFeatures();
   ghost.hideGhost();
   hud.showTitle();
@@ -227,11 +237,13 @@ function doRespawn(fell: boolean): void {
   if (fell) {
     game.falls += 1;
     sfx.fall();
+    haptics.fall();
     fx.respawnFx(s);
     hud.flashVeil();
     hud.toast("FELL — BACK TO CHECKPOINT", "warn");
   } else {
     sfx.respawn();
+    haptics.tap();
     fx.respawnFx(s);
   }
 }
@@ -341,7 +353,7 @@ function fixedUpdate(dt: number): void {
   if (jumpBuffer > 0 && (grounded || airTime <= COYOTE_TIME) && respawnGrace <= 0) {
     body.setLinvel({ x: v.x + FWD.x * 0.45, y: (v.y > 0 ? v.y * 0.4 : 0) + JUMP_SPEED, z: v.z + FWD.z * 0.45 }, true);
     jumpBuffer = 0; grounded = false; airTime = COYOTE_TIME + 0.05;
-    sfx.jump(); fx.jumpFx(pos.x, pos.y, pos.z);
+    sfx.jump(); haptics.jump(); fx.jumpFx(pos.x, pos.y, pos.z);
   }
 
   let onPad = -1;
@@ -355,7 +367,7 @@ function fixedUpdate(dt: number): void {
     if (dv > 0) body.applyImpulse({ x: sm.tx * dv * MARBLE_MASS, y: 0, z: sm.tz * dv * MARBLE_MASS }, true);
     const bv = body.linvel();
     body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
-    boostFlash = 0.55; sfx.boost(); fx.boostFx();
+    boostFlash = 0.55; sfx.boost(); haptics.boost(); addCameraShake(0.08); fx.boostFx();
   }
   padLatch = onPad;
 
@@ -369,7 +381,7 @@ function fixedUpdate(dt: number): void {
     const cv = body.linvel();
     body.setLinvel({ x: cv.x, y: Math.max(cv.y, c.jumpPads[onJp].power), z: cv.z }, true);
     grounded = false; airTime = COYOTE_TIME + 0.05;
-    sfx.spring(); fx.triggerJumpPadFx(onJp);
+    sfx.spring(); haptics.jump(); addCameraShake(0.09); fx.triggerJumpPadFx(onJp);
   }
   jumpPadLatch = onJp;
 
@@ -386,7 +398,7 @@ function fixedUpdate(dt: number): void {
       body.setLinvel({ x: cv.x + (sm.tx / flatLen) * dv, y: Math.max(cv.y, 1.8), z: cv.z + (sm.tz / flatLen) * dv }, true);
       const bv = body.linvel();
       body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
-      boostFlash = 0.65; sfx.ring(); fx.triggerBoostRingFx(r); hud.toast("TURBO RING", "good");
+      boostFlash = 0.65; sfx.ring(); haptics.ring(); addCameraShake(0.14); fx.triggerBoostRingFx(r); hud.toast("TURBO RING", "good");
     }
   }
 
@@ -407,7 +419,7 @@ function fixedUpdate(dt: number): void {
         const vn = cv.x * nx + cv.z * nz;
         const dv = Math.max(4.6, -vn * 1.15) - vn;
         body.setLinvel({ x: cv.x + nx * dv, y: Math.max(cv.y, 0.35), z: cv.z + nz * dv }, true);
-        bumperCooldown[i] = 0.14; sfx.bumper(); fx.hitBumperFx(i);
+        bumperCooldown[i] = 0.14; sfx.bumper(); haptics.hit(); addCameraShake(0.16); fx.hitBumperFx(i);
       }
     }
   }
@@ -431,7 +443,7 @@ function fixedUpdate(dt: number): void {
         const cv = body.linvel();
         const kick = 4.2 + Math.abs(angVel) * 0.9;
         body.setLinvel({ x: cv.x + nx * kick, y: Math.max(cv.y, 0.25), z: cv.z + nz * kick }, true);
-        sweeperCooldown[i] = 0.2; sfx.bonk(); fx.hitSweeperFx(TMP_PAD.x, TMP_PAD.y, TMP_PAD.z);
+        sweeperCooldown[i] = 0.2; sfx.bonk(); haptics.hit(); addCameraShake(0.18); fx.hitSweeperFx(TMP_PAD.x, TMP_PAD.y, TMP_PAD.z);
       }
     }
   }
@@ -457,7 +469,11 @@ function finishRun(): void {
   game.bestStars = best.stars;
   game.progress = 1;
   setCameraMode("finish", false);
+  setWakeLockWanted(false);
+  if (game.newBest) slowMoT = 0.85;
   sfx.finish(medal);
+  haptics.finish(game.newBest);
+  addCameraShake(game.newBest ? 0.18 : 0.08);
   fx.finishFx();
   hud.showResults();
 }
@@ -511,6 +527,8 @@ function frameUpdate(dt: number): void {
 
     if (landedImpact > 0) {
       sfx.land(landedImpact);
+      haptics.land(landedImpact);
+      addCameraShake(0.05 + landedImpact * 0.12);
       fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, landedImpact);
       landedImpact = 0;
     }
@@ -525,6 +543,7 @@ function frameUpdate(dt: number): void {
         game.stars += 1;
         fx.collectStar(st.index);
         sfx.star(game.stars);
+        haptics.star();
       }
     }
 
@@ -534,6 +553,7 @@ function frameUpdate(dt: number): void {
         game.checkpoint = cp.index;
         const delta = ghost.recordSplit(cp.index - 1, game.time);
         sfx.checkpoint();
+        haptics.checkpoint();
         fx.checkpointFx(cp.index);
         if (cp.s < c.finishS - 2) {
           if (delta !== undefined) {
@@ -628,8 +648,17 @@ export function initGame(world: RAPIER.World): void {
 
   function tick(now: number): void {
     requestAnimationFrame(tick);
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+    const rawDt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
     lastT = now;
+
+    // Brief dramatic slow-mo celebration right after crossing the finish on a new PB.
+    let timeScale = 1;
+    if (slowMoT > 0) {
+      slowMoT = Math.max(0, slowMoT - rawDt);
+      const k = 1 - slowMoT / 0.85;
+      timeScale = 0.32 + 0.68 * k * k;
+    }
+    const dt = rawDt * timeScale;
 
     if (!game.paused && !webglLost) {
       acc += dt;
@@ -640,7 +669,7 @@ export function initGame(world: RAPIER.World): void {
     }
     frameUpdate(dt);
     marblePosition(POS);
-    updateCamera(dt, POS, progressS, game.speed, game.phase === "running" ? steerSmooth : 0, lowBlend);
+    updateCamera(rawDt, POS, progressS, game.speed, game.phase === "running" ? steerSmooth : 0, lowBlend);
     skyDome.position.copy(gameCamera.position);
     updateSunFollow(POS);
     if (!webglLost) renderer.render(scene, gameCamera);

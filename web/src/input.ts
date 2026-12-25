@@ -21,10 +21,92 @@ export const drive: DriveInput = {
 export const touchState = {
   left: false,
   right: false,
+  analogSteer: 0,
+  padActive: false,
   gas: false,
   brake: false,
   autoAccel: true,
 };
+
+const STEER_MODE_KEY = "skyrail.steerMode.v1";
+export type SteerMode = "pad" | "tilt";
+
+function readSteerMode(): SteerMode {
+  try {
+    return localStorage.getItem(STEER_MODE_KEY) === "tilt" ? "tilt" : "pad";
+  } catch {
+    return "pad";
+  }
+}
+
+let steerMode: SteerMode = readSteerMode();
+let tiltRaw = 0;
+let tiltNeutral = 0;
+let tiltListening = false;
+let tiltSupported = typeof window !== "undefined" && "DeviceOrientationEvent" in window;
+
+function handleOrientation(e: DeviceOrientationEvent): void {
+  const isLandscape = window.innerWidth >= window.innerHeight;
+  let val = 0;
+  if (isLandscape) {
+    const angle = (window.screen?.orientation?.angle ?? (window as unknown as { orientation?: number }).orientation ?? 90);
+    const beta = typeof e.beta === "number" ? e.beta : 0;
+    val = angle === 270 || angle === -90 ? -beta : beta;
+  } else {
+    val = typeof e.gamma === "number" ? e.gamma : 0;
+  }
+  tiltRaw = val;
+}
+
+function startTiltListener(): void {
+  if (tiltListening || !tiltSupported) return;
+  tiltListening = true;
+  window.addEventListener("deviceorientation", handleOrientation, { passive: true });
+}
+
+export function calibrateTilt(): void {
+  tiltNeutral = tiltRaw;
+}
+
+export function getSteerMode(): SteerMode {
+  return steerMode;
+}
+
+export function isTiltSupported(): boolean {
+  return tiltSupported;
+}
+
+export async function setSteerMode(next: SteerMode): Promise<SteerMode> {
+  if (next === "tilt" && tiltSupported) {
+    const dev = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<"granted" | "denied"> };
+    if (typeof dev.requestPermission === "function") {
+      try {
+        const res = await dev.requestPermission();
+        if (res !== "granted") {
+          next = "pad";
+        }
+      } catch {
+        next = "pad";
+      }
+    }
+    if (next === "tilt") {
+      startTiltListener();
+      calibrateTilt();
+    }
+  }
+  steerMode = next;
+  try {
+    localStorage.setItem(STEER_MODE_KEY, steerMode);
+  } catch {
+    /* ignore */
+  }
+  return steerMode;
+}
+
+export function toggleAutoAccel(): boolean {
+  touchState.autoAccel = !touchState.autoAccel;
+  return touchState.autoAccel;
+}
 
 const held = new Set<string>();
 const justPressed = new Set<string>();
@@ -45,6 +127,8 @@ window.addEventListener("blur", () => {
   held.clear();
   touchState.left = false;
   touchState.right = false;
+  touchState.analogSteer = 0;
+  touchState.padActive = false;
   touchState.gas = false;
   touchState.brake = false;
 });
@@ -83,6 +167,10 @@ window.addEventListener(
   { once: true, passive: true },
 );
 
+if (steerMode === "tilt" && isTouchDevice) {
+  startTiltListener();
+}
+
 let prevPadJump = false;
 let prevPadRespawn = false;
 let prevPadStart = false;
@@ -95,8 +183,19 @@ export function pollInput(running: boolean): void {
   if (held.has("KeyD") || held.has("ArrowRight")) steer += 1;
   if (held.has("KeyA") || held.has("ArrowLeft")) steer -= 1;
 
-  if (touchState.left) steer -= 1;
-  if (touchState.right) steer += 1;
+  if (touchState.padActive) {
+    steer += touchState.analogSteer;
+  } else {
+    if (touchState.left) steer -= 1;
+    if (touchState.right) steer += 1;
+    if (isTouchDevice && steerMode === "tilt" && running && Math.abs(steer) < 0.05) {
+      const delta = tiltRaw - tiltNeutral;
+      if (Math.abs(delta) > 2.2) {
+        steer += clamp(delta / 20, -1, 1);
+      }
+    }
+  }
+
   if (touchState.brake) forward -= 1;
   else if (touchState.gas || (isTouchDevice && touchState.autoAccel && running && forward === 0)) forward += 1;
 

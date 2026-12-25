@@ -2,7 +2,8 @@ import "./hud.css";
 import { game, MedalKind } from "../../src/game/state";
 import { COURSES, currentCourse } from "../../src/track/course";
 import { getMarbleSkin, MARBLE_SKINS } from "./marble";
-import { drive, isTouchDevice, onTouchDetected, touchState } from "./input";
+import { drive, getSteerMode, isTiltSupported, isTouchDevice, onTouchDetected, setSteerMode, touchState } from "./input";
+import { haptics, isHapticsEnabled, toggleHaptics } from "./haptics";
 
 export const hudActions = {
   onStart: () => {},
@@ -28,6 +29,7 @@ const coursePills = COURSES.map((c) => `<button class="track-pill" id="track-${c
 const skinSwatches = MARBLE_SKINS.map((sk) => `<button class="skin-swatch" id="skin-${sk.id}" title="${sk.name}" style="background:${sk.swatch};"></button>`).join("");
 
 root.innerHTML = `
+  <div class="hud-speedlines" id="hud-speedlines"></div>
   <div class="hud-progress"><div class="hud-progress-fill" id="hud-progress-fill"></div></div>
   <div class="hud-top-left">
     <div class="hud-time" id="hud-time">0:00.00</div>
@@ -46,8 +48,11 @@ root.innerHTML = `
   </div>
   <div class="touch-controls">
     <div class="touch-left">
-      <button class="touch-btn" id="t-left">◀</button>
-      <button class="touch-btn" id="t-right">▶</button>
+      <div class="touch-pad" id="t-pad">
+        <span class="touch-pad-arrow">◀</span>
+        <span class="touch-pad-knob" id="t-knob"></span>
+        <span class="touch-pad-arrow">▶</span>
+      </div>
     </div>
     <div class="touch-right">
       <button class="touch-btn brake" id="t-brake">BRAKE</button>
@@ -65,6 +70,7 @@ root.innerHTML = `
     <div class="skin-select">${skinSwatches}</div>
     <button class="btn btn-primary" id="btn-start">Start Run</button>
     <div class="title-meta" id="title-best">NO BEST TIME YET</div>
+    <button class="install-btn" id="btn-install">INSTALL APP</button>
     <div class="title-hint">WASD / ARROWS — ROLL · SPACE — JUMP · R — RESET · ESC — PAUSE · M — MUTE</div>
   </div>
   <div class="screen" id="screen-pause">
@@ -74,7 +80,11 @@ root.innerHTML = `
       <button class="btn btn-ghost" id="btn-pause-restart">Restart</button>
       <button class="btn btn-ghost" id="btn-pause-title">Title</button>
     </div>
-    <button class="mute-pill" id="btn-mute">SOUND ON</button>
+    <div class="pause-toggles">
+      <button class="mute-pill" id="btn-mute">SOUND ON</button>
+      <button class="mute-pill touch-only-pill" id="btn-haptics">HAPTICS ON</button>
+      <button class="mute-pill touch-only-pill" id="btn-steer">STEER: PAD</button>
+    </div>
   </div>
   <div class="screen" id="screen-results">
     <div class="result-medal" id="result-medal">FINISHED</div>
@@ -101,6 +111,7 @@ const bestEl = $("hud-best-value");
 const speedEl = $("hud-speed");
 const speedValEl = $("hud-speed-value");
 const speedFillEl = $("hud-speed-fill");
+const speedlinesEl = $("hud-speedlines");
 const progressFillEl = $("hud-progress-fill");
 const toastEl = $("hud-toast");
 const countdownEl = $("hud-countdown");
@@ -118,6 +129,9 @@ const resultTimeEl = $("result-time");
 const resultMetaEl = $("result-meta");
 const btnNext = $("btn-next");
 const btnMute = $("btn-mute");
+const btnHaptics = $("btn-haptics");
+const btnSteer = $("btn-steer");
+const btnInstall = $("btn-install");
 
 const hudPips = Array.from({ length: MAX_STARS }, (_, i) => $(`pip-${i}`));
 const resultPips = Array.from({ length: MAX_STARS }, (_, i) => $(`rpip-${i}`));
@@ -151,10 +165,74 @@ onTouchDetected(() => {
   root.className = isTouchDevice ? `phase-${game.phase} has-touch` : `phase-${game.phase}`;
 });
 
-bindHold($("t-left"), (d) => { touchState.left = d; });
-bindHold($("t-right"), (d) => { touchState.right = d; });
+// Unified analog thumb slide-pad for smooth steering.
+const padEl = $("t-pad");
+const knobEl = $("t-knob");
+let padPointerId: number | null = null;
+
+function updatePadFromX(clientX: number): void {
+  const rect = padEl.getBoundingClientRect();
+  const maxTravel = Math.max(18, rect.width * 0.5 - rect.height * 0.42);
+  const dx = clientX - (rect.left + rect.width * 0.5);
+  const norm = Math.max(-1, Math.min(1, dx / maxTravel));
+  touchState.analogSteer = Math.abs(norm) < 0.06 ? 0 : norm;
+  knobEl.style.transform = `translate3d(${(norm * maxTravel).toFixed(1)}px, 0, 0)`;
+}
+
+function releasePad(): void {
+  padPointerId = null;
+  touchState.padActive = false;
+  touchState.analogSteer = 0;
+  padEl.classList.remove("active");
+  knobEl.style.transform = "translate3d(0, 0, 0)";
+}
+
+padEl.addEventListener("pointerdown", (e: PointerEvent) => {
+  e.preventDefault();
+  padPointerId = e.pointerId;
+  touchState.padActive = true;
+  padEl.classList.add("active");
+  padEl.setPointerCapture?.(e.pointerId);
+  updatePadFromX(e.clientX);
+});
+padEl.addEventListener("pointermove", (e: PointerEvent) => {
+  if (padPointerId !== e.pointerId) return;
+  e.preventDefault();
+  updatePadFromX(e.clientX);
+});
+padEl.addEventListener("pointerup", (e: PointerEvent) => {
+  if (padPointerId === e.pointerId) releasePad();
+});
+padEl.addEventListener("pointercancel", (e: PointerEvent) => {
+  if (padPointerId === e.pointerId) releasePad();
+});
+padEl.addEventListener("lostpointercapture", () => {
+  releasePad();
+});
+
 bindHold($("t-brake"), (d) => { touchState.brake = d; });
-bindHold($("t-jump"), (d) => { if (d) drive.jumpPressed = true; });
+bindHold($("t-jump"), (d) => { if (d) { drive.jumpPressed = true; haptics.tap(); } });
+
+// Android PWA install prompt button (shown only when Chrome fires beforeinstallprompt).
+type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
+let deferredInstall: InstallPromptEvent | null = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstall = e as InstallPromptEvent;
+  btnInstall.classList.add("visible");
+});
+window.addEventListener("appinstalled", () => {
+  deferredInstall = null;
+  btnInstall.classList.remove("visible");
+});
+btnInstall.addEventListener("click", () => {
+  if (!deferredInstall) return;
+  haptics.tap();
+  void deferredInstall.prompt().finally(() => {
+    deferredInstall = null;
+    btnInstall.classList.remove("visible");
+  });
+});
 
 for (const c of COURSES) {
   $(`track-${c.id}`).addEventListener("click", () => hudActions.onSelectCourse(c.id));
@@ -170,6 +248,11 @@ $("btn-resume").addEventListener("click", () => hudActions.onResume());
 $("btn-pause-restart").addEventListener("click", () => hudActions.onRestart());
 $("btn-pause-title").addEventListener("click", () => hudActions.onTitle());
 $("btn-mute").addEventListener("click", () => hudActions.onToggleMute());
+btnHaptics.addEventListener("click", () => { toggleHaptics(); refreshMobileToggles(); });
+btnSteer.addEventListener("click", () => {
+  const next = getSteerMode() === "pad" ? "tilt" : "pad";
+  void setSteerMode(next).then(() => { haptics.tap(); refreshMobileToggles(); });
+});
 $("btn-hud-reset").addEventListener("click", () => hudActions.onRespawn());
 $("btn-hud-pause").addEventListener("click", () => hudActions.onTogglePause());
 
@@ -215,6 +298,20 @@ export function refreshTrackSelection(): void {
   lastBest = "";
 }
 
+export function refreshMobileToggles(): void {
+  const hap = isHapticsEnabled();
+  btnHaptics.textContent = hap ? "HAPTICS ON" : "HAPTICS OFF";
+  btnHaptics.className = hap ? "mute-pill touch-only-pill" : "mute-pill touch-only-pill muted";
+  if (isTiltSupported()) {
+    const mode = getSteerMode();
+    btnSteer.textContent = mode === "tilt" ? "STEER: TILT" : "STEER: PAD";
+    btnSteer.className = mode === "tilt" ? "mute-pill touch-only-pill" : "mute-pill touch-only-pill muted";
+    btnSteer.style.display = "";
+  } else {
+    btnSteer.style.display = "none";
+  }
+}
+
 export function refreshMute(): void {
   btnMute.textContent = game.muted ? "SOUND OFF" : "SOUND ON";
   btnMute.className = game.muted ? "mute-pill muted" : "mute-pill";
@@ -231,7 +328,7 @@ export function hideScreens(): void {
   pauseScreen.classList.remove("visible");
   resultsScreen.classList.remove("visible");
 }
-export function showPause(): void { refreshMute(); pauseScreen.classList.add("visible"); }
+export function showPause(): void { refreshMute(); refreshMobileToggles(); pauseScreen.classList.add("visible"); }
 export function hidePause(): void { pauseScreen.classList.remove("visible"); }
 
 export function showCountdown(text: string): void {
@@ -320,4 +417,8 @@ export function syncHud(): void {
   }
   const pr = `${(game.progress * 100).toFixed(1)}%`;
   if (pr !== lastProg) { lastProg = pr; progressFillEl.style.width = pr; }
+  const sl = game.phase === "running" && !game.paused
+    ? Math.min(1, Math.max(0, (game.speed - 10.0) / 4.2) + (game.boosting ? 0.35 : 0))
+    : 0;
+  speedlinesEl.style.opacity = sl.toFixed(2);
 }
