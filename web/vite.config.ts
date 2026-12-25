@@ -18,6 +18,17 @@ export default defineConfig({
       allow: [path.resolve(rootDir, "..")],
     },
   },
+  esbuild: {
+    // String form makes Vite skip loadTsconfigJsonForFile so ../tsconfig.json (which extends gitignored ./.clay/types/tsconfig.json) is not loaded on CI.
+    tsconfigRaw: JSON.stringify({
+      compilerOptions: {
+        target: "ES2022",
+        useDefineForClassFields: true,
+        strict: true,
+        isolatedModules: true,
+      },
+    }),
+  },
   build: {
     outDir: "dist",
     target: "es2022",
