@@ -28,6 +28,7 @@ import { setWakeLockWanted } from "./wakelock";
 import { bestKey, GameMode } from "./modes";
 import { getActiveTrail, getProgressStats, isSkinUnlocked, medalForTime, setActiveTrail } from "./progression";
 import { setWeather, updateWeather } from "./weather";
+import { checkProgressAchievements, onAchievementUnlocked, unlockAchievement } from "./achievements";
 import * as hud from "./hud";
 import * as sfx from "./audio";
 import * as fx from "./features";
@@ -53,6 +54,7 @@ let checkpointIdx = 0;
 let countdownT = 0;
 let countdownNumber = 0;
 let grounded = true;
+let onIceNow = false;
 let airTime = 0;
 let jumpBuffer = 0;
 let padLatch = -1;
@@ -113,6 +115,7 @@ function applyLoadedCourse(id: string): void {
   applyCourseMood(c.mood);
   applyLandmarkMood(c.mood);
   setWeather(c.weather);
+  sfx.setMusicTheme(sfx.themeForCourse(c.id));
   syncMarbleSun();
   fx.rebuildCourseFeatures(physicsWorld);
   bumperCooldown = c.bumpers.map(() => 0);
@@ -356,8 +359,11 @@ function fixedUpdate(dt: number): void {
     for (const iz of c.iceZones) {
       if (progressS >= iz.s0 && progressS <= iz.s1) { onIce = true; break; }
     }
+    onIceNow = onIce;
     const grip = STEER_DAMPING * (steer === 0 ? 1.35 : 1) * (onIce ? 0.22 : 1);
     fxForce -= RIGHT.x * sideSpeed * grip; fzForce -= RIGHT.z * sideSpeed * grip;
+  } else {
+    onIceNow = false;
   }
   body.addForce({ x: fxForce * MARBLE_MASS, y: 0, z: fzForce * MARBLE_MASS }, true);
 
@@ -412,6 +418,7 @@ function fixedUpdate(dt: number): void {
       const bv = body.linvel();
       body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
       boostFlash = 0.65; sfx.ring(); haptics.ring(); addCameraShake(0.14); fx.triggerBoostRingFx(r); hud.toast("TURBO RING", "good");
+      unlockAchievement("ring_master");
     }
   }
 
@@ -488,6 +495,12 @@ function finishRun(): void {
   haptics.finish(game.newBest);
   addCameraShake(game.newBest ? 0.18 : 0.08);
   fx.finishFx();
+  unlockAchievement("first_finish");
+  if (game.falls === 0) unlockAchievement("no_fall");
+  if (game.stars >= c.stars.length) unlockAchievement("star_collector");
+  if (activeMode === "mirror") unlockAchievement("mirror_win");
+  if (activeMode === "stars") unlockAchievement("star_attack_win");
+  checkProgressAchievements();
   hud.showResults();
 }
 
@@ -534,6 +547,8 @@ function frameUpdate(dt: number): void {
 
     const v = marbleBody.linvel();
     game.speed = Math.hypot(v.x, v.y, v.z);
+    if (game.speed >= 13.5) unlockAchievement("speed_demon");
+    if (onIceNow && grounded && game.speed >= 10.0) unlockAchievement("ice_drifter");
     game.grounded = grounded;
     game.boosting = boostFlash > 0;
     game.progress = MathUtils.clamp(progressS / c.finishS, 0, 1);
@@ -618,7 +633,7 @@ function frameUpdate(dt: number): void {
   fx.updateFeatures(dt);
   syncMarbleVisual();
   updateParticles(dt, marbleMesh.position, game.phase === "running" ? game.speed : 0, grounded);
-  sfx.setRoll(game.phase === "running" ? game.speed : 0, grounded, lowBlend);
+  sfx.setRoll(game.phase === "running" ? game.speed : 0, grounded, lowBlend, game.phase === "running" && onIceNow);
   hud.syncHud();
 }
 
@@ -631,6 +646,11 @@ export function initGame(world: RAPIER.World): void {
     setMarbleSkin("cobalt");
   }
   refreshActiveTrail();
+  onAchievementUnlocked((def) => {
+    sfx.achievement();
+    haptics.ring();
+    hud.toast(`TROPHY: ${def.title.toUpperCase()}`, "good");
+  });
   applyLoadedCourse("skyrail");
   prefetchOtherWorlds();
 

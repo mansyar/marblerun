@@ -1,5 +1,7 @@
 import type { MedalKind } from "../../src/game/state";
 
+export type MusicTheme = "day" | "twilight" | "frost" | "night" | "storm";
+
 const TAU = Math.PI * 2;
 const STEP = 0.008;
 
@@ -7,12 +9,17 @@ let ctx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let rumbleGain: GainNode | null = null;
 let rumbleSrc: AudioBufferSourceNode | null = null;
+let windGain: GainNode | null = null;
+let windFilter: BiquadFilterNode | null = null;
+let iceGain: GainNode | null = null;
 let musicGain: GainNode | null = null;
 let musicSrc: AudioBufferSourceNode | null = null;
+let activeTheme: MusicTheme = "day";
 let muted = false;
 let initialized = false;
 
 const clips = new Map<string, AudioBuffer>();
+const musicCache = new Map<MusicTheme, AudioBuffer>();
 
 function clampUnit(v: number): number {
   return v > 1 ? 1 : v < -1 ? -1 : v;
@@ -63,25 +70,125 @@ function makeBuf(ac: AudioContext, seconds: number, rate: number, fn: (t: number
   return b;
 }
 
-function makeMusic(ac: AudioContext): AudioBuffer {
+type ThemeSpec = {
+  bar: number;
+  chords: number[][];
+  melody: Array<[number, number, number]>;
+  harm2: number;
+  decay: number;
+  subGain: number;
+};
+
+function themeSpec(theme: MusicTheme): ThemeSpec {
+  switch (theme) {
+    case "twilight":
+      return {
+        bar: 2.8,
+        chords: [
+          [123.47, 185.0, 246.94, 329.63],
+          [98.0, 146.83, 220.0, 293.66],
+          [110.0, 164.81, 246.94, 329.63],
+          [92.5, 138.59, 185.0, 277.18],
+        ],
+        melody: [
+          [0.0, 659.25, 0.09], [1.4, 739.99, 0.09],
+          [2.8 + 0.7, 587.33, 0.095], [2.8 + 2.1, 659.25, 0.08],
+          [5.6 + 0.0, 880.0, 0.085], [5.6 + 1.4, 739.99, 0.085],
+          [8.4 + 0.7, 554.37, 0.09], [8.4 + 2.1, 493.88, 0.08],
+        ],
+        harm2: 0.22,
+        decay: 0.7,
+        subGain: 0.13,
+      };
+    case "frost":
+      return {
+        bar: 2.4,
+        chords: [
+          [185.0, 277.18, 369.99, 440.0],
+          [146.83, 220.0, 293.66, 369.99],
+          [164.81, 246.94, 329.63, 415.3],
+          [138.59, 207.65, 277.18, 329.63],
+        ],
+        melody: [
+          [0.0, 1108.73, 0.085], [0.6, 1318.51, 0.08], [1.2, 1479.98, 0.09], [1.8, 1318.51, 0.07],
+          [2.4, 1174.66, 0.085], [3.0, 987.77, 0.08], [3.6, 1108.73, 0.085],
+          [4.8, 1318.51, 0.09], [5.4, 1479.98, 0.08], [6.0, 1661.22, 0.085],
+          [7.2, 1318.51, 0.085], [7.8, 1108.73, 0.075], [8.4, 987.77, 0.07],
+        ],
+        harm2: 0.16,
+        decay: 0.55,
+        subGain: 0.08,
+      };
+    case "night":
+      return {
+        bar: 3.1,
+        chords: [
+          [130.81, 196.0, 261.63, 329.63],
+          [110.0, 164.81, 220.0, 293.66],
+          [146.83, 220.0, 293.66, 349.23],
+          [98.0, 146.83, 220.0, 261.63],
+        ],
+        melody: [
+          [0.0, 523.25, 0.095], [1.55, 659.25, 0.09],
+          [3.1 + 0.5, 587.33, 0.09], [3.1 + 2.0, 783.99, 0.085],
+          [6.2 + 0.2, 698.46, 0.09], [6.2 + 1.8, 659.25, 0.085],
+          [9.3 + 0.6, 523.25, 0.095], [9.3 + 2.1, 392.0, 0.08],
+        ],
+        harm2: 0.2,
+        decay: 0.85,
+        subGain: 0.14,
+      };
+    case "storm":
+      return {
+        bar: 2.6,
+        chords: [
+          [110.0, 164.81, 220.0, 261.63],
+          [87.31, 130.81, 174.61, 220.0],
+          [98.0, 146.83, 196.0, 246.94],
+          [82.41, 123.47, 164.81, 207.65],
+        ],
+        melody: [
+          [0.0, 659.25, 0.08], [1.3, 523.25, 0.085],
+          [2.6 + 0.65, 587.33, 0.08], [2.6 + 1.95, 523.25, 0.08],
+          [5.2 + 0.0, 783.99, 0.09], [5.2 + 1.3, 659.25, 0.08],
+          [7.8 + 0.65, 493.88, 0.085], [7.8 + 1.95, 440.0, 0.075],
+        ],
+        harm2: 0.34,
+        decay: 0.45,
+        subGain: 0.16,
+      };
+    default:
+      return {
+        bar: 2.56,
+        chords: [
+          [146.83, 220.0, 293.66, 369.99],
+          [123.47, 185.0, 246.94, 293.66],
+          [98.0, 146.83, 196.0, 246.94],
+          [110.0, 164.81, 220.0, 277.18],
+        ],
+        melody: [
+          [0.0, 880.0, 0.11], [0.64, 739.99, 0.1], [1.28, 587.33, 0.1], [1.92, 659.25, 0.09],
+          [2.56 + 0.32, 739.99, 0.1], [2.56 + 0.96, 987.77, 0.11], [2.56 + 1.6, 880.0, 0.09],
+          [5.12, 783.99, 0.1], [5.12 + 0.64, 987.77, 0.1], [5.12 + 1.28, 1174.66, 0.105], [5.12 + 1.92, 987.77, 0.09],
+          [7.68 + 0.32, 880.0, 0.1], [7.68 + 0.96, 659.25, 0.09], [7.68 + 1.6, 587.33, 0.09],
+        ],
+        harm2: 0.26,
+        decay: 0.42,
+        subGain: 0.11,
+      };
+  }
+}
+
+function getMusicBuffer(ac: AudioContext, theme: MusicTheme): AudioBuffer {
+  const existing = musicCache.get(theme);
+  if (existing) return existing;
+  const spec = themeSpec(theme);
   const rate = 11025;
-  const bar = 2.56;
-  const bars = 4;
-  const period = bar * bars;
+  const bars = spec.chords.length;
+  const period = spec.bar * bars;
   const len = Math.floor(period * rate);
   const buf = ac.createBuffer(2, len, rate);
-  const chords = [
-    [146.83, 220.0, 293.66, 369.99],
-    [123.47, 185.0, 246.94, 293.66],
-    [98.0, 146.83, 196.0, 246.94],
-    [110.0, 164.81, 220.0, 277.18],
-  ];
-  const melody = [
-    [0.0, 880.0, 0.11], [0.64, 739.99, 0.1], [1.28, 587.33, 0.1], [1.92, 659.25, 0.09],
-    [bar + 0.32, 739.99, 0.1], [bar + 0.96, 987.77, 0.11], [bar + 1.6, 880.0, 0.09],
-    [bar * 2, 783.99, 0.1], [bar * 2 + 0.64, 987.77, 0.1], [bar * 2 + 1.28, 1174.66, 0.105], [bar * 2 + 1.92, 987.77, 0.09],
-    [bar * 3 + 0.32, 880.0, 0.1], [bar * 3 + 0.96, 659.25, 0.09], [bar * 3 + 1.6, 587.33, 0.09],
-  ];
+
   for (let ch = 0; ch < 2; ch += 1) {
     const data = buf.getChannelData(ch);
     const detune = ch === 0 ? 0.9985 : 1.0015;
@@ -89,33 +196,64 @@ function makeMusic(ac: AudioContext): AudioBuffer {
     for (let i = 0; i < len; i += 1) {
       const t = i / rate;
       const local = t % period;
-      const bi = Math.min(bars - 1, Math.floor(local / bar));
-      const bt = local - bi * bar;
+      const bi = Math.min(bars - 1, Math.floor(local / spec.bar));
+      const bt = local - bi * spec.bar;
       let env = 1;
       if (bt < 0.55) env = bt / 0.55;
-      else if (bt > bar - 0.7) env = (bar - bt) / 0.7;
+      else if (bt > spec.bar - 0.7) env = (spec.bar - bt) / 0.7;
       env = env * env * (3 - 2 * env);
-      const chord = chords[bi];
+      const chord = spec.chords[bi];
       let v = 0;
       for (let n = 0; n < chord.length; n += 1) {
         const f = chord[n] * detune;
-        v += (Math.sin(TAU * f * t) + 0.26 * Math.sin(TAU * f * 2 * t + 0.7)) * (n === 0 ? 0.2 : 0.145);
+        v += (Math.sin(TAU * f * t) + spec.harm2 * Math.sin(TAU * f * 2 * t + 0.7)) * (n === 0 ? 0.2 : 0.145);
       }
       v *= env * 0.5;
-      v += Math.sin(TAU * chord[0] * 0.5 * t) * 0.11 * env;
-      for (let m = 0; m < melody.length; m += 1) {
-        const [at, freq, gain] = melody[m];
+      v += Math.sin(TAU * chord[0] * 0.5 * t) * spec.subGain * env;
+      for (let m = 0; m < spec.melody.length; m += 1) {
+        const [at, freq, gain] = spec.melody[m];
         const dt = local - at;
         if (dt >= 0 && dt < 1.5) {
           const pan = m % 2 === 0 ? myPan : 1 - myPan;
-          const e = dt < STEP ? dt / STEP : Math.exp(-(dt - STEP) / 0.42);
+          const e = dt < STEP ? dt / STEP : Math.exp(-(dt - STEP) / spec.decay);
           v += (Math.sin(TAU * freq * dt) + 0.38 * Math.sin(TAU * freq * 2 * dt)) * e * gain * pan * 1.5;
         }
       }
       data[i] = clampUnit(v * 0.85);
     }
   }
+  musicCache.set(theme, buf);
   return buf;
+}
+
+export function themeForCourse(courseId: string): MusicTheme {
+  switch (courseId) {
+    case "cloudbreak": return "twilight";
+    case "frostpeak": return "frost";
+    case "lantern": return "night";
+    case "stormfront": return "storm";
+    default: return "day";
+  }
+}
+
+export function setMusicTheme(theme: MusicTheme): void {
+  if (theme === activeTheme) return;
+  activeTheme = theme;
+  if (!ctx || !musicGain || !masterGain) return;
+  const ac = ctx;
+  const oldSrc = musicSrc;
+  const nextBuf = getMusicBuffer(ac, theme);
+  const nextSrc = ac.createBufferSource();
+  nextSrc.buffer = nextBuf;
+  nextSrc.loop = true;
+  nextSrc.connect(musicGain);
+  nextSrc.start();
+  musicSrc = nextSrc;
+  try {
+    oldSrc?.stop();
+  } catch {
+    /* ignore */
+  }
 }
 
 export function unlockAudio(): void {
@@ -143,6 +281,7 @@ export function unlockAudio(): void {
     clips.set("spring", makeBuf(ctx, 0.38, r, (t) => sweep(t, 0, 0.26, 220, 860, 0.42, 1) + sweep(t, 0.04, 0.22, 440, 1320, 0.16, 0)));
     clips.set("bonk", makeBuf(ctx, 0.2, r, (t) => sweep(t, 0, 0.11, 260, 88, 0.48, 0) + noise(t, 0, 0.05, 0.28, 3)));
     clips.set("ring", makeBuf(ctx, 0.55, r, (t) => sweep(t, 0, 0.36, 520, 1560, 0.3, 0) + note(t, 0.02, 1046.5, 0.28, 3, 0.26) + note(t, 0.07, 1318.51, 0.32, 3, 0.22) + note(t, 0.12, 1567.98, 0.36, 0, 0.18)));
+    clips.set("achievement", makeBuf(ctx, 0.9, r, (t) => note(t, 0, 783.99, 0.24, 3, 0.26) + note(t, 0.08, 987.77, 0.24, 3, 0.26) + note(t, 0.16, 1174.66, 0.28, 3, 0.28) + note(t, 0.26, 1567.98, 0.45, 0, 0.24)));
 
     const ladder = [0, 2, 4, 7, 9];
     for (let i = 0; i < ladder.length; i += 1) {
@@ -187,7 +326,40 @@ export function unlockAudio(): void {
     rumbleSrc.connect(rumbleGain);
     rumbleSrc.start();
 
-    const musicBuf = makeMusic(ctx);
+    // Shared soft white-noise loop driving wind rush + ice scrape foley.
+    const noiseLen = Math.floor(r * 1.5);
+    const noiseBuf = ctx.createBuffer(1, noiseLen, r);
+    const nd = noiseBuf.getChannelData(0);
+    for (let i = 0; i < noiseLen; i += 1) nd[i] = Math.random() * 2 - 1;
+
+    windFilter = ctx.createBiquadFilter();
+    windFilter.type = "bandpass";
+    windFilter.frequency.value = 420;
+    windFilter.Q.value = 1.2;
+    windGain = ctx.createGain();
+    windGain.gain.value = 0;
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = noiseBuf;
+    windSrc.loop = true;
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(masterGain);
+    windSrc.start();
+
+    const iceFilter = ctx.createBiquadFilter();
+    iceFilter.type = "highpass";
+    iceFilter.frequency.value = 2600;
+    iceGain = ctx.createGain();
+    iceGain.gain.value = 0;
+    const iceSrc = ctx.createBufferSource();
+    iceSrc.buffer = noiseBuf;
+    iceSrc.loop = true;
+    iceSrc.connect(iceFilter);
+    iceFilter.connect(iceGain);
+    iceGain.connect(masterGain);
+    iceSrc.start();
+
+    const musicBuf = getMusicBuffer(ctx, activeTheme);
     musicGain = ctx.createGain();
     musicGain.gain.value = 0.36;
     musicGain.connect(masterGain);
@@ -247,16 +419,29 @@ export const bumper = () => play("bumper", 0.58, 0.94 + Math.random() * 0.12);
 export const spring = () => play("spring", 0.54, 0.96 + Math.random() * 0.08);
 export const bonk = () => play("bonk", 0.56, 0.92 + Math.random() * 0.14);
 export const ring = () => play("ring", 0.6);
+export const achievement = () => play("achievement", 0.62);
 export const finish = (m: MedalKind) => play(`fanfare_${m}`, 0.65);
 
 let rv = 0;
+let wv = 0;
+let iv = 0;
 let mv = 0.36;
-export function setRoll(speed: number, grounded: boolean, low: number): void {
-  if (!rumbleGain || !rumbleSrc || !musicGain) return;
+export function setRoll(speed: number, grounded: boolean, low: number, onIce: boolean = false): void {
+  if (!rumbleGain || !rumbleSrc || !musicGain || !windGain || !windFilter || !iceGain) return;
   const k = Math.min(1, speed / 11);
-  rv += ((grounded ? 0.03 + k * 0.34 : k * 0.12) - rv) * 0.16;
+  rv += ((grounded && !onIce ? 0.03 + k * 0.34 : k * 0.1) - rv) * 0.16;
   rumbleGain.gain.value = rv;
   rumbleSrc.playbackRate.value = 0.72 + k * 0.55 + low * 0.08;
+
+  const windTarget = Math.max(0, (speed - 5.0) / 10.0) * (grounded ? 0.08 : 0.16);
+  wv += (windTarget - wv) * 0.1;
+  windGain.gain.value = wv;
+  windFilter.frequency.value = 340 + Math.min(1, speed / 14) * 1100;
+
+  const iceTarget = grounded && onIce && speed > 1.2 ? Math.min(0.14, speed / 90) : 0;
+  iv += (iceTarget - iv) * 0.18;
+  iceGain.gain.value = iv;
+
   mv += (0.34 - k * 0.07 - mv) * 0.02;
   musicGain.gain.value = mv;
 }

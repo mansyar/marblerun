@@ -6,6 +6,7 @@ import { drive, getSteerMode, isTiltSupported, isTouchDevice, onTouchDetected, s
 import { haptics, isHapticsEnabled, toggleHaptics } from "./haptics";
 import { GAME_MODES, GameMode } from "./modes";
 import { getActiveTrail, getProgressStats, isSkinUnlocked, TRAIL_STYLES, TrailId } from "./progression";
+import { ACHIEVEMENTS, getUnlockedCount, isAchievementUnlocked } from "./achievements";
 
 export const hudActions = {
   onStart: () => {},
@@ -37,6 +38,9 @@ const skinSwatches = MARBLE_SKINS.map(
 ).join("");
 const trailSwatches = TRAIL_STYLES.map(
   (tr) => `<button class="cos-card trail" id="trail-${tr.id}"><span class="cos-bar" style="background:${tr.swatch};"></span><span class="cos-name">${tr.name}</span><span class="cos-lock" id="trail-lock-${tr.id}"></span></button>`,
+).join("");
+const trophyCards = ACHIEVEMENTS.map(
+  (ac) => `<div class="trophy-card" id="trophy-${ac.id}"><span class="trophy-dot"></span><span class="trophy-text"><span class="trophy-name">${ac.title}</span><span class="trophy-desc">${ac.desc}</span></span></div>`,
 ).join("");
 
 root.innerHTML = `
@@ -123,13 +127,22 @@ root.innerHTML = `
   </div>
   <div class="sheet-backdrop" id="sheet-garage">
     <div class="sheet-card">
-      <div class="sheet-section">
-        <div class="sheet-label">MARBLE</div>
-        <div class="cos-grid">${skinSwatches}</div>
+      <div class="sheet-tabs">
+        <button class="sheet-tab active" id="gtab-style">STYLE</button>
+        <button class="sheet-tab" id="gtab-trophies">TROPHIES <span id="trophy-count">0/10</span></button>
       </div>
-      <div class="sheet-section">
-        <div class="sheet-label">TRAIL</div>
-        <div class="cos-grid trails">${trailSwatches}</div>
+      <div class="garage-pane active" id="gpane-style">
+        <div class="sheet-section">
+          <div class="sheet-label">MARBLE</div>
+          <div class="cos-grid">${skinSwatches}</div>
+        </div>
+        <div class="sheet-section">
+          <div class="sheet-label">TRAIL</div>
+          <div class="cos-grid trails">${trailSwatches}</div>
+        </div>
+      </div>
+      <div class="garage-pane" id="gpane-trophies">
+        <div class="trophy-grid">${trophyCards}</div>
       </div>
       <button class="btn btn-primary sheet-done" id="btn-close-garage">Done</button>
     </div>
@@ -194,6 +207,20 @@ const dockGarageVal = $("dock-garage-value");
 const dockSkinDot = $("dock-skin-dot");
 const dockTrailDot = $("dock-trail-dot");
 const modeHintEl = $("mode-hint");
+const trophyCountEl = $("trophy-count");
+const gtabStyle = $("gtab-style");
+const gtabTrophies = $("gtab-trophies");
+const gpaneStyle = $("gpane-style");
+const gpaneTrophies = $("gpane-trophies");
+
+function setGarageTab(tab: "style" | "trophies"): void {
+  gtabStyle.className = tab === "style" ? "sheet-tab active" : "sheet-tab";
+  gtabTrophies.className = tab === "trophies" ? "sheet-tab active" : "sheet-tab";
+  gpaneStyle.className = tab === "style" ? "garage-pane active" : "garage-pane";
+  gpaneTrophies.className = tab === "trophies" ? "garage-pane active" : "garage-pane";
+}
+gtabStyle.addEventListener("click", () => { haptics.tap(); setGarageTab("style"); });
+gtabTrophies.addEventListener("click", () => { haptics.tap(); refreshSkinSelection(); setGarageTab("trophies"); });
 const resultMedalEl = $("result-medal");
 const resultTimeEl = $("result-time");
 const resultMetaEl = $("result-meta");
@@ -382,6 +409,10 @@ export function refreshSkinSelection(): void {
   dockSkinDot.style.background = curSkinDef.swatch;
   dockTrailDot.style.background = curTrail.swatch;
   progressSummaryEl.textContent = `MEDALS ${stats.medals}/${COURSES.length} · ★ ${stats.totalStars}/${stats.maxPossibleStars}`;
+  trophyCountEl.textContent = `${getUnlockedCount()}/${ACHIEVEMENTS.length}`;
+  for (const ac of ACHIEVEMENTS) {
+    $(`trophy-${ac.id}`).className = isAchievementUnlocked(ac.id) ? "trophy-card on" : "trophy-card";
+  }
 }
 
 export function refreshTrackSelection(): void {
