@@ -137,6 +137,16 @@ function buildJumpPad(): s.Part {
     return s.group("jumpPad", collar, discGroup);
 }
 
+// --- Aerial turbo boost ring (vertical hoop centred on origin, hole along +X)
+
+function buildBoostRing(): s.Part {
+    const outer = s.torus("brOuter", 1.9, 0.14);
+    const inner = s.torus("brInner", 1.64, 0.06);
+    s.at(outer, { ry: 90 });
+    s.at(inner, { ry: 90 });
+    return s.group("boostRing", outer, inner);
+}
+
 // --- Swinging pendulum sweeper gate -----------------------------------------
 
 function buildSweeper(): s.Part {
@@ -170,6 +180,7 @@ export default function bake(): Object3D {
         buildFinishArch(),
         buildBumper(),
         buildJumpPad(),
+        buildBoostRing(),
         buildSweeper(),
     );
     return root.mesh;

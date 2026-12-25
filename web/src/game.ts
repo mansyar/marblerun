@@ -58,6 +58,7 @@ let steerSmooth = 0;
 let lowBlend = 0;
 let bumperCooldown: number[] = [];
 let sweeperCooldown: number[] = [];
+let ringUsed: boolean[] = [];
 const pausedPos = new Vector3();
 const pausedVel = new Vector3();
 const pausedAng = new Vector3();
@@ -101,6 +102,7 @@ function applyLoadedCourse(id: string): void {
   fx.rebuildCourseFeatures();
   bumperCooldown = c.bumpers.map(() => 0);
   sweeperCooldown = c.sweepers.map(() => 0);
+  ringUsed = c.boostRings.map(() => false);
   best = readBest(c.id);
   ghost.loadGhost(c.id);
   game.courseId = c.id;
@@ -157,6 +159,7 @@ function beginCountdown(): void {
   jumpPadLatch = -1;
   bumperCooldown.fill(0);
   sweeperCooldown.fill(0);
+  ringUsed.fill(false);
   boostFlash = 0;
   jumpBuffer = 0;
   airTime = 0;
@@ -219,6 +222,8 @@ function doRespawn(fell: boolean): void {
   respawnGrace = 0.35;
   jumpBuffer = 0;
   airTime = 0;
+  ringUsed.fill(false);
+  fx.resetBoostRings();
   if (fell) {
     game.falls += 1;
     sfx.fall();
@@ -322,7 +327,11 @@ function fixedUpdate(dt: number): void {
     fxForce += RIGHT.x * a; fzForce += RIGHT.z * a;
   }
   if (grounded) {
-    const grip = STEER_DAMPING * (steer === 0 ? 1.35 : 1);
+    let onIce = false;
+    for (const iz of c.iceZones) {
+      if (progressS >= iz.s0 && progressS <= iz.s1) { onIce = true; break; }
+    }
+    const grip = STEER_DAMPING * (steer === 0 ? 1.35 : 1) * (onIce ? 0.22 : 1);
     fxForce -= RIGHT.x * sideSpeed * grip; fzForce -= RIGHT.z * sideSpeed * grip;
   }
   body.addForce({ x: fxForce * MARBLE_MASS, y: 0, z: fzForce * MARBLE_MASS }, true);
@@ -363,6 +372,23 @@ function fixedUpdate(dt: number): void {
     sfx.spring(); fx.triggerJumpPadFx(onJp);
   }
   jumpPadLatch = onJp;
+
+  for (let r = 0; r < c.boostRings.length; r += 1) {
+    if (ringUsed[r]) continue;
+    const rg = c.boostRings[r];
+    const dx = pos.x - rg.x; const dy = pos.y - rg.y; const dz = pos.z - rg.z;
+    if (dx * dx + dy * dy + dz * dz < rg.radius * rg.radius && respawnGrace <= 0) {
+      ringUsed[r] = true;
+      const sm = sampleAt(c, rg.s);
+      const cv = body.linvel();
+      const dv = Math.max(0, Math.min(BOOST_IMPULSE * 1.15, 14.0 - Math.hypot(cv.x, cv.z)));
+      const flatLen = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+      body.setLinvel({ x: cv.x + (sm.tx / flatLen) * dv, y: Math.max(cv.y, 1.8), z: cv.z + (sm.tz / flatLen) * dv }, true);
+      const bv = body.linvel();
+      body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
+      boostFlash = 0.65; sfx.ring(); fx.triggerBoostRingFx(r); hud.toast("TURBO RING", "good");
+    }
+  }
 
   for (let i = 0; i < c.bumpers.length; i += 1) {
     const cd = Math.max(0, (bumperCooldown[i] ?? 0) - dt);

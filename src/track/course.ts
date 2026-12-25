@@ -1,5 +1,6 @@
 import {
     buildCloudbreakGeometry,
+    buildFrostpeakGeometry,
     buildSkyrailGeometry,
     buildSunspireGeometry,
     CenterSample,
@@ -92,6 +93,21 @@ export type SweeperDef = {
     z: number;
 };
 
+export type BoostRingDef = {
+    index: number;
+    s: number;
+    lift: number;
+    radius: number;
+    x: number;
+    y: number;
+    z: number;
+};
+
+export type IceZoneDef = {
+    s0: number;
+    s1: number;
+};
+
 export type MedalTimes = {
     platinum: number;
     gold: number;
@@ -134,6 +150,8 @@ export type Course = {
     bumpers: BumperDef[];
     jumpPads: JumpPadDef[];
     sweepers: SweeperDef[];
+    boostRings: BoostRingDef[];
+    iceZones: IceZoneDef[];
     gaps: GapDef[];
     /** Spans with a low ceiling (the spiral) where the camera ducks down. */
     lowCeiling: Span[];
@@ -197,6 +215,25 @@ const MOOD_TWILIGHT: CourseMood = {
     titleAccent: "rgba(86, 108, 224, 0.95)",
 };
 
+const MOOD_FROST: CourseMood = {
+    zenith: 0x0c4c7a,
+    horizon: 0xaeeeff,
+    nadir: 0xd4f8ff,
+    fog: 0xb6efff,
+    sunColor: [0.92, 0.98, 1.0],
+    sunDir: [0.48, 0.56, 0.46],
+    cloudLit: 0xf4fcff,
+    cloudShade: 0x8cc9e8,
+    cloudDeep: 0x5aa3cf,
+    sunLightColor: 0xeef9ff,
+    sunLightIntensity: 2.85,
+    hemiSky: 0xe0f8ff,
+    hemiGround: 0x7da4bd,
+    landmarkColor: 0xeaf8ff,
+    landmarkAccent: 0x38c9e0,
+    titleAccent: "rgba(22, 152, 198, 0.95)",
+};
+
 type RawFeatureSpec = {
     title: string;
     subtitle: string;
@@ -210,6 +247,8 @@ type RawFeatureSpec = {
     bumpers: Array<{ s: number; lateral: number; radius: number }>;
     jumpPads: Array<{ s: number; power: number }>;
     sweepers: Array<{ s: number; speed: number; phase: number; maxAngleDeg: number }>;
+    boostRings?: Array<{ s: number; lift: number; radius?: number }>;
+    iceZones?: IceZoneDef[];
 };
 
 function composeCourse(geo: TrackGeometry, spec: RawFeatureSpec): Course {
@@ -229,6 +268,8 @@ function composeCourse(geo: TrackGeometry, spec: RawFeatureSpec): Course {
         bumpers: [],
         jumpPads: [],
         sweepers: [],
+        boostRings: [],
+        iceZones: spec.iceZones ?? [],
         gaps: geo.gaps,
         lowCeiling: geo.lowCeiling,
         medal: spec.medal,
@@ -257,6 +298,12 @@ function composeCourse(geo: TrackGeometry, spec: RawFeatureSpec): Course {
         const sw = spec.sweepers[i]!;
         const p = trackPoint(course, sw.s, 0, 0);
         course.sweepers.push({ index: i, s: sw.s, speed: sw.speed, phase: sw.phase, maxAngleDeg: sw.maxAngleDeg, x: p.x, y: p.y, z: p.z });
+    }
+    const rings = spec.boostRings ?? [];
+    for (let i = 0; i < rings.length; i += 1) {
+        const rg = rings[i]!;
+        const p = trackPoint(course, rg.s, 0, rg.lift);
+        course.boostRings.push({ index: i, s: rg.s, lift: rg.lift, radius: rg.radius ?? 0.95, x: p.x, y: p.y, z: p.z });
     }
     return course;
 }
@@ -294,6 +341,8 @@ export function createSkyrail(): Course {
             { s: m.sw0!, speed: 2.2, phase: 0.0, maxAngleDeg: 24 },
             { s: m.sw1!, speed: 2.7, phase: Math.PI * 0.65, maxAngleDeg: 24 },
         ],
+        boostRings: [{ s: m.star1!, lift: 1.55, radius: 1.0 }],
+        iceZones: [{ s0: m.sw0! + 4.5, s1: m.sw0! + 10.0 }],
     });
 }
 
@@ -329,6 +378,8 @@ export function createSunspire(): Course {
             { s: m.sw0!, speed: 2.3, phase: 0.0, maxAngleDeg: 24 },
             { s: m.sw1!, speed: 2.6, phase: Math.PI * 0.5, maxAngleDeg: 24 },
         ],
+        boostRings: [{ s: m.star1!, lift: 1.25, radius: 1.0 }],
+        iceZones: [{ s0: m.boost2! - 4.0, s1: m.boost2! + 0.2 }],
     });
 }
 
@@ -365,14 +416,62 @@ export function createCloudbreak(): Course {
             { s: m.sw1!, speed: 2.3, phase: 0.0, maxAngleDeg: 24 },
             { s: m.sw2!, speed: 2.6, phase: Math.PI, maxAngleDeg: 24 },
         ],
+        boostRings: [{ s: m.star0!, lift: 1.45, radius: 1.0 }],
+        iceZones: [{ s0: m.boost1! - 4.5, s1: m.boost1! + 0.2 }],
+    });
+}
+
+export function createFrostpeak(): Course {
+    const { geo, marks: m } = buildFrostpeakGeometry();
+    return composeCourse(geo, {
+        title: "Frostpeak",
+        subtitle: "Ice drifts and aerial boost rings",
+        mood: MOOD_FROST,
+        startS: m.startS!,
+        finishS: m.finishS!,
+        medal: { platinum: 18.0, gold: 21.0, silver: 29.5, bronze: 45.0 },
+        checkpoints: [m.cp1!, m.cp2!, m.cp3!, m.cp4!],
+        stars: [
+            { s: m.star0!, lateral: -0.35, lift: 0.75 },
+            { s: m.star1!, lateral: 0.0, lift: 1.5 },
+            { s: m.star2!, lateral: 0.35, lift: 0.75 },
+            { s: m.star3!, lateral: -0.35, lift: 0.8 },
+            { s: m.star4!, lateral: 0.0, lift: 1.35 },
+        ],
+        boosts: [
+            { s0: m.boost1!, s1: m.boost1! + 3.4 },
+            { s0: m.boost2!, s1: m.boost2! + 3.2 },
+        ],
+        bumpers: [
+            { s: m.bumper0!, lateral: 0.33, radius: 0.16 },
+            { s: m.bumper1!, lateral: -0.33, radius: 0.16 },
+            { s: m.bumper2!, lateral: 0.33, radius: 0.16 },
+        ],
+        jumpPads: [
+            { s: m.jp0!, power: 2.9 },
+            { s: m.jp1!, power: 3.1 },
+        ],
+        sweepers: [
+            { s: m.sw0!, speed: 2.25, phase: 0.0, maxAngleDeg: 23 },
+            { s: m.sw1!, speed: 2.55, phase: Math.PI * 0.7, maxAngleDeg: 24 },
+        ],
+        boostRings: [
+            { s: m.ring0!, lift: 1.45, radius: 1.05 },
+            { s: m.ring1!, lift: 1.3, radius: 1.05 },
+        ],
+        iceZones: [
+            { s0: m.ice0s!, s1: m.ice0e! },
+            { s0: m.ice1s!, s1: m.ice1e! },
+        ],
     });
 }
 
 export const skyrail: Course = createSkyrail();
 export const sunspire: Course = createSunspire();
 export const cloudbreak: Course = createCloudbreak();
+export const frostpeak: Course = createFrostpeak();
 
-export const COURSES: Course[] = [skyrail, sunspire, cloudbreak];
+export const COURSES: Course[] = [skyrail, sunspire, cloudbreak, frostpeak];
 
 let activeCourse: Course = skyrail;
 

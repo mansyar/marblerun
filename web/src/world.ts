@@ -92,6 +92,7 @@ const WORLD_URLS: Record<string, string> = {
   skyrail: "/assets/models/world.glb",
   sunspire: "/assets/models/sunspire.glb",
   cloudbreak: "/assets/models/cloudbreak.glb",
+  frostpeak: "/assets/models/frostpeak.glb",
 };
 
 function loadWorld(id: string): Promise<LoadedWorld> {

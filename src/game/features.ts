@@ -6,6 +6,7 @@ import {
     MeshPhysicalMaterial,
     MeshStandardMaterial,
     Object3D,
+    PlaneGeometry,
     Texture,
     Vector2,
     Vector3,
@@ -27,6 +28,8 @@ const charcoalMat = new MeshStandardMaterial({ color: 0x27303c, metalness: 0.1, 
 const whiteMat = new MeshStandardMaterial({ color: 0xfffaf0, metalness: 0.0, roughness: 0.4 });
 const postMat = new MeshPhysicalMaterial({ color: 0xfff1d6, roughness: 0.3, metalness: 0.0, emissive: 0xffe2b0, emissiveIntensity: 0.14 });
 const springMat = new MeshStandardMaterial({ color: 0x2ee6b8, metalness: 0.1, roughness: 0.26, emissive: 0x16c99b, emissiveIntensity: 1.4 });
+const iceStripMat = new MeshPhysicalMaterial({ color: 0xbaf6ff, roughness: 0.08, metalness: 0.05, emissive: 0x45d4ff, emissiveIntensity: 0.38, transparent: true, opacity: 0.46, depthWrite: false });
+const iceTileGeo = new PlaneGeometry(0.62, 1.36);
 
 // ---------------------------------------------------------------------------
 // Baked props (star, chevron, gates)
@@ -50,8 +53,11 @@ function findNode(name: string): Object3D {
 }
 
 function baseMaterialFor(name: string): Material | undefined {
-    if (name.startsWith("star") || name.startsWith("sgCap") || name.startsWith("finCap") || name.startsWith("bmRing") || name.startsWith("swTrim")) {
+    if (name.startsWith("star") || name.startsWith("sgCap") || name.startsWith("finCap") || name.startsWith("bmRing") || name.startsWith("swTrim") || name.startsWith("brOuter")) {
         return goldMat;
+    }
+    if (name.startsWith("brInner")) {
+        return chevronMat;
     }
     if (name.startsWith("sgPost") || name.startsWith("cpPost") || name.startsWith("finPost") || name.startsWith("swPost") || name.startsWith("bmKnob")) {
         return postMat;
@@ -132,6 +138,7 @@ type StarVisual = { root: Group; spinner: Group; taken: boolean };
 type CheckpointVisual = { lanternMat: MeshStandardMaterial; passed: boolean; flash: number };
 type BumperVisual = { root: Group; pop: number };
 type JumpPadVisual = { disc: Object3D | undefined; pop: number };
+type BoostRingVisual = { root: Group; spinner: Group; pop: number; used: boolean };
 type SweeperVisual = {
     pivot: Object3D | undefined;
     paddle: Object3D | undefined;
@@ -150,6 +157,7 @@ const checkpointTemplate = findNode("checkpointGate");
 const finishArchTemplate = findNode("finishArch");
 const bumperTemplate = findNode("bumper");
 const jumpPadTemplate = findNode("jumpPad");
+const boostRingTemplate = findNode("boostRing");
 const sweeperTemplate = findNode("sweeper");
 
 const starVisuals: StarVisual[] = [];
@@ -157,6 +165,7 @@ const chevrons: Group[] = [];
 const checkpointVisuals: CheckpointVisual[] = [];
 const bumperVisuals: BumperVisual[] = [];
 const jumpPadVisuals: JumpPadVisual[] = [];
+const boostRingVisuals: BoostRingVisual[] = [];
 const sweeperVisuals: SweeperVisual[] = [];
 
 /** Clears and rebuilds every star, chevron, gate and obstacle for the active course. */
@@ -170,6 +179,7 @@ export function rebuildCourseFeatures(): void {
     checkpointVisuals.length = 0;
     bumperVisuals.length = 0;
     jumpPadVisuals.length = 0;
+    boostRingVisuals.length = 0;
     sweeperVisuals.length = 0;
 
     const c = currentCourse();
@@ -248,6 +258,35 @@ export function rebuildCourseFeatures(): void {
         placeOnTrack(root, jp.s, 0, 0.005);
         coursePropsRoot.add(root);
         jumpPadVisuals.push({ disc, pop: 0 });
+    }
+
+    for (const rg of c.boostRings) {
+        const root = new Group();
+        root.name = `boostRing_${rg.index}`;
+        const spinner = new Group();
+        const hoop = boostRingTemplate.clone(true);
+        dressClone(hoop);
+        spinner.add(hoop);
+        root.add(spinner);
+        placeOnTrack(root, rg.s, 0, rg.lift);
+        coursePropsRoot.add(root);
+        boostRingVisuals.push({ root, spinner, pop: 0, used: false });
+    }
+
+    for (const iz of c.iceZones) {
+        let arc = iz.s0 + 0.25;
+        while (arc < iz.s1 - 0.1) {
+            const sm = sampleAt(c, arc);
+            const tile = new Mesh(iceTileGeo, iceStripMat);
+            tile.position.copy(trackPoint(c, arc, 0, 0.018));
+            const flatLen = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+            tile.rotation.order = "YXZ";
+            tile.rotation.set(-Math.PI / 2, Math.atan2(-sm.tz, sm.tx), 0);
+            tile.rotateOnWorldAxis(new Vector3(-sm.tz / flatLen, 0, sm.tx / flatLen), Math.atan2(sm.ty, flatLen));
+            tile.receiveShadow = true;
+            coursePropsRoot.add(tile);
+            arc += 0.56;
+        }
     }
 
     for (const sw of c.sweepers) {
@@ -526,6 +565,24 @@ export function triggerJumpPadFx(index: number): void {
     burstAt(springBurst, jp.x, jp.y + 0.08, jp.z, 16, new Vector3(0, 2.0, 0));
 }
 
+export function triggerBoostRingFx(index: number): void {
+    const v = boostRingVisuals[index];
+    const rg = currentCourse().boostRings[index];
+    if (v === undefined || rg === undefined) {
+        return;
+    }
+    v.pop = 1;
+    v.used = true;
+    burstAt(boostBurst, rg.x, rg.y, rg.z, 26);
+    burstAt(starBurst, rg.x, rg.y, rg.z, 14);
+}
+
+export function resetBoostRings(): void {
+    for (const rg of boostRingVisuals) {
+        rg.used = false;
+    }
+}
+
 export function hitSweeperFx(x: number, y: number, z: number): void {
     burstAt(bumperBurst, x, y, z, 12);
 }
@@ -596,6 +653,11 @@ export function resetFeatures(): void {
             jp.disc.position.y = 0;
         }
     }
+    for (const rg of boostRingVisuals) {
+        rg.pop = 0;
+        rg.used = false;
+        rg.root.scale.setScalar(1);
+    }
     for (const sw of sweeperVisuals) {
         sw.flash = 0;
     }
@@ -633,6 +695,17 @@ export function updateFeatures(dt: number, speed: number, grounded: boolean): vo
             if (jp.disc !== undefined) {
                 jp.disc.position.y = Math.sin(jp.pop * Math.PI) * 0.12;
             }
+        }
+    }
+    for (let i = 0; i < boostRingVisuals.length; i += 1) {
+        const rg = boostRingVisuals[i]!;
+        rg.spinner.rotation.x = spinTime * 1.4 + i * 0.9;
+        if (rg.pop > 0) {
+            rg.pop = Math.max(0, rg.pop - dt * 3.2);
+            const k = Math.sin(rg.pop * Math.PI);
+            rg.root.scale.setScalar(1 + k * 0.32);
+        } else {
+            rg.root.scale.setScalar(1);
         }
     }
     for (const sw of sweeperVisuals) {

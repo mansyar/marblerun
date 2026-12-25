@@ -94,6 +94,7 @@ let runPhaseTime = 0;
 let lastRunTime = 0;
 let bumperCooldown: number[] = currentCourse().bumpers.map(() => 0);
 let sweeperCooldown: number[] = currentCourse().sweepers.map(() => 0);
+let ringUsed: boolean[] = currentCourse().boostRings.map(() => false);
 let pausedPos = new Vector3();
 let pausedVel = new Vector3();
 let pausedAngVel = new Vector3();
@@ -158,6 +159,7 @@ export function selectCourse(id: string): void {
     fx.rebuildCourseFeatures();
     bumperCooldown = c.bumpers.map(() => 0);
     sweeperCooldown = c.sweepers.map(() => 0);
+    ringUsed = c.boostRings.map(() => false);
     best = readBestFor(c.id);
     ghost.loadGhost(c.id);
     game.courseId = c.id;
@@ -240,6 +242,10 @@ function doRespawn(fell: boolean): void {
     respawnGrace = 0.35;
     jumpBuffer = 0;
     airTime = 0;
+    for (let i = 0; i < ringUsed.length; i += 1) {
+        ringUsed[i] = false;
+    }
+    fx.resetBoostRings();
     if (fell) {
         game.falls += 1;
         sfx.fall();
@@ -278,6 +284,9 @@ function beginCountdown(): void {
     }
     for (let i = 0; i < sweeperCooldown.length; i += 1) {
         sweeperCooldown[i] = 0;
+    }
+    for (let i = 0; i < ringUsed.length; i += 1) {
+        ringUsed[i] = false;
     }
     boostFlash = 0;
     jumpBuffer = 0;
@@ -495,7 +504,14 @@ export function fixedUpdate(dt: number): void {
         fzForce += RIGHT.z * a;
     }
     if (grounded) {
-        const grip = STEER_DAMPING * (steer === 0 ? 1.35 : 1);
+        let onIce = false;
+        for (const iz of c.iceZones) {
+            if (progressS >= iz.s0 && progressS <= iz.s1) {
+                onIce = true;
+                break;
+            }
+        }
+        const grip = STEER_DAMPING * (steer === 0 ? 1.35 : 1) * (onIce ? 0.22 : 1);
         fxForce -= RIGHT.x * sideSpeed * grip;
         fzForce -= RIGHT.z * sideSpeed * grip;
     }
@@ -566,6 +582,39 @@ export function fixedUpdate(dt: number): void {
         fx.triggerJumpPadFx(onJumpPad);
     }
     jumpPadLatch = onJumpPad;
+
+    // Aerial turbo boost rings: mid-air speed burst + slight upward lift.
+    for (let r = 0; r < c.boostRings.length; r += 1) {
+        if (ringUsed[r]) {
+            continue;
+        }
+        const rg = c.boostRings[r]!;
+        const dx = pos.x - rg.x;
+        const dy = pos.y - rg.y;
+        const dz = pos.z - rg.z;
+        if (dx * dx + dy * dy + dz * dz < rg.radius * rg.radius && respawnGrace <= 0) {
+            ringUsed[r] = true;
+            const sm = sampleAt(c, rg.s);
+            const cv = body.linvel();
+            const curFlat = Math.hypot(cv.x, cv.z);
+            const dv = Math.max(0, Math.min(BOOST_IMPULSE * 1.15, 14.0 - curFlat));
+            const flatLen = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+            body.setLinvel(
+                {
+                    x: cv.x + (sm.tx / flatLen) * dv,
+                    y: Math.max(cv.y, 1.8),
+                    z: cv.z + (sm.tz / flatLen) * dv,
+                },
+                true,
+            );
+            const bv = body.linvel();
+            body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
+            boostFlash = 0.65;
+            sfx.ring();
+            fx.triggerBoostRingFx(r);
+            hud.toast("TURBO RING", "good");
+        }
+    }
 
     // Pinball bumpers: crisp horizontal knockback with push-out so the marble never clips or sticks.
     for (let i = 0; i < c.bumpers.length; i += 1) {

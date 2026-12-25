@@ -10,6 +10,7 @@ const FILES = [
   "models/world.glb",
   "models/sunspire.glb",
   "models/cloudbreak.glb",
+  "models/frostpeak.glb",
   "models/props.glb",
   "textures/particles/soft.png",
   "textures/materials/ceramic/base_color.jpg",

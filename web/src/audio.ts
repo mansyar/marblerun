@@ -142,6 +142,7 @@ export function unlockAudio(): void {
     clips.set("bumper", makeBuf(ctx, 0.24, r, (t) => note(t, 0, 680, 0.09, 3, 0.38) + note(t, 0.015, 1020, 0.11, 0, 0.28) + sweep(t, 0, 0.08, 220, 95, 0.32, 0)));
     clips.set("spring", makeBuf(ctx, 0.38, r, (t) => sweep(t, 0, 0.26, 220, 860, 0.42, 1) + sweep(t, 0.04, 0.22, 440, 1320, 0.16, 0)));
     clips.set("bonk", makeBuf(ctx, 0.2, r, (t) => sweep(t, 0, 0.11, 260, 88, 0.48, 0) + noise(t, 0, 0.05, 0.28, 3)));
+    clips.set("ring", makeBuf(ctx, 0.55, r, (t) => sweep(t, 0, 0.36, 520, 1560, 0.3, 0) + note(t, 0.02, 1046.5, 0.28, 3, 0.26) + note(t, 0.07, 1318.51, 0.32, 3, 0.22) + note(t, 0.12, 1567.98, 0.36, 0, 0.18)));
 
     const ladder = [0, 2, 4, 7, 9];
     for (let i = 0; i < ladder.length; i += 1) {
@@ -245,6 +246,7 @@ export const respawn = () => play("respawn", 0.42);
 export const bumper = () => play("bumper", 0.58, 0.94 + Math.random() * 0.12);
 export const spring = () => play("spring", 0.54, 0.96 + Math.random() * 0.08);
 export const bonk = () => play("bonk", 0.56, 0.92 + Math.random() * 0.14);
+export const ring = () => play("ring", 0.6);
 export const finish = (m: MedalKind) => play(`fanfare_${m}`, 0.65);
 
 let rv = 0;

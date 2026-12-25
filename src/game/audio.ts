@@ -95,6 +95,7 @@ let respawnClip: AudioBuffer | undefined = undefined;
 let bumperClip: AudioBuffer | undefined = undefined;
 let springClip: AudioBuffer | undefined = undefined;
 let bonkClip: AudioBuffer | undefined = undefined;
+let ringClip: AudioBuffer | undefined = undefined;
 const starClips: AudioBuffer[] = [];
 const fanfareClips: AudioBuffer[] = [];
 const MEDAL_ORDER: MedalKind[] = ["platinum", "gold", "silver", "bronze", "none"];
@@ -329,6 +330,12 @@ async function buildAudio(): Promise<void> {
     bonkClip = makeBuffer(0.2, RATE, 1, (t: number) =>
         sweep(t, 0, 0.11, 260, 88, 0.48, 0) + noise(t, 0, 0.05, 0.28, 3),
     );
+    ringClip = makeBuffer(0.55, RATE, 1, (t: number) =>
+        sweep(t, 0, 0.36, 520, 1560, 0.3, 0) +
+        note(t, 0.02, 1046.5, 0.28, 3, 0.26) +
+        note(t, 0.07, 1318.51, 0.32, 3, 0.22) +
+        note(t, 0.12, 1567.98, 0.36, 0, 0.18),
+    );
     await task.wait(0.01);
     for (let i = 0; i < MEDAL_ORDER.length; i += 1) {
         const medal = MEDAL_ORDER[i] ?? "none";
@@ -425,6 +432,10 @@ export function spring(): void {
 
 export function bonk(): void {
     playClip(bonkClip, 0.6, 0.92 + Math.random() * 0.14);
+}
+
+export function ring(): void {
+    playClip(ringClip, 0.62);
 }
 
 export function finish(medal: MedalKind): void {

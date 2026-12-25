@@ -450,3 +450,62 @@ export function buildCloudbreakGeometry(): { geo: TrackGeometry; marks: Record<s
 
     return { geo: b.build("cloudbreak"), marks: m };
 }
+
+export function buildFrostpeakGeometry(): { geo: TrackGeometry; marks: Record<string, number> } {
+    const b = new GeometryBuilder(18);
+    const m: Record<string, number> = {};
+    m.startS = 1.2;
+
+    b.straight(5.2, 0, "linear", COL_CREAM);
+    m.ice0s = b.s;
+    m.star0 = b.s + 3.2;
+    b.arc(65, 6.4, -1.4, "smooth", COL_TEAL);
+    m.ice0e = b.s;
+
+    m.boost1 = b.s + 0.35;
+    b.straight(4.2, -0.25, "linear", COL_MINT);
+    b.straight(2.6, 0.65, "late", COL_SUN);
+    m.ring0 = b.s + 1.8;
+    m.star1 = b.s + 1.8;
+    b.gap(3.6, -0.55);
+
+    m.jp0 = b.s + 1.9;
+    b.straight(6.6, -1.0, "early", COL_CREAM);
+    m.cp1 = b.s + 0.3;
+    m.jp1 = b.s + 2.4;
+    b.straight(5.8, -0.7, "linear", COL_MINT);
+    m.cp2 = b.s + 0.25;
+
+    m.helixStart = b.s;
+    m.bumper0 = b.s + 10.5;
+    m.bumper1 = b.s + 22.0;
+    m.star2 = b.s + 16.5;
+    b.arc(-450, 4.4, -3.5, "smooth", COL_TEAL);
+    b.lowCeiling(m.helixStart - 0.6, b.s + 0.4);
+
+    m.cp3 = b.s + 0.5;
+    m.ice1s = b.s + 0.8;
+    m.sw0 = b.s + 2.6;
+    b.straight(5.4, -0.5, "linear", COL_CREAM);
+    b.arc(38, 5.4, -0.4, "linear", COL_MINT);
+    m.bumper2 = b.s + 2.2;
+    b.straight(5.0, -0.5, "linear", COL_TEAL);
+    m.sw1 = b.s + 2.2;
+    m.star3 = b.s + 3.4;
+    b.arc(-38, 5.4, -0.4, "linear", COL_MINT);
+    m.ice1e = b.s;
+
+    m.cp4 = b.s + 0.2;
+    b.straight(8.0, -3.4, "smooth", COL_TEAL);
+    m.boost2 = b.s + 0.6;
+    b.straight(4.6, -0.3, "linear", COL_MINT);
+    b.straight(2.4, 0.45, "late", COL_SUN);
+    m.ring1 = b.s + 1.4;
+    m.star4 = b.s + 1.4;
+    b.gap(2.8, -0.5);
+
+    m.finishS = b.s + 5.8;
+    b.straight(12.5, -0.3, "linear", COL_CREAM);
+
+    return { geo: b.build("frostpeak"), marks: m };
+}
