@@ -1,7 +1,8 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { GRAVITY } from "../../src/settings";
-import { renderer } from "./environment";
+import { MAX_DPR, renderer } from "./environment";
 import { resizeCamera } from "./camera";
+import { resizeParticles } from "./particles";
 import { preloadAssets } from "./world";
 import { setLoadStatus } from "./hud";
 import { initGame } from "./game";
@@ -9,9 +10,11 @@ import { initGame } from "./game";
 window.addEventListener("resize", () => {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+  renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
   resizeCamera(w, h);
+  resizeParticles(h, dpr);
 });
 
 if ("serviceWorker" in navigator && import.meta.env.PROD) {

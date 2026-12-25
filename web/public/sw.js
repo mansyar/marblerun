@@ -1,4 +1,4 @@
-const CACHE_NAME = "skyrail-v2";
+const CACHE_NAME = "skyrail-v3";
 const CORE_ASSETS = [
   "/",
   "/index.html",
@@ -6,8 +6,6 @@ const CORE_ASSETS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/assets/models/world.glb",
-  "/assets/models/sunspire.glb",
-  "/assets/models/cloudbreak.glb",
   "/assets/models/props.glb",
   "/assets/textures/particles/soft.png",
   "/assets/textures/materials/ceramic/base_color.jpg",

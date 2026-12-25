@@ -18,7 +18,7 @@ import { BestRecord, game, MedalKind } from "../../src/game/state";
 import { COURSES, COURSE_STEP, currentCourse, flatForwardAt, flatRightAt, sampleAt, setCourse } from "../../src/track/course";
 import { applyCourseMood, onWebGLContextState, renderer, scene, skyDome, updateSunFollow, webglLost } from "./environment";
 import { applyLandmarkMood } from "./landmarks";
-import { activateCourseWorld } from "./world";
+import { activateCourseWorld, ensureWorldLoaded, prefetchOtherWorlds } from "./world";
 import { createMarblePhysics, holdMarble, marbleBody, marbleCollider, marbleMesh, marblePosition, placeMarble, setMarbleSkin, syncMarbleSun, syncMarbleVisual } from "./marble";
 import { gameCamera, setCameraMode, snapCamera, updateCamera } from "./camera";
 import { drive, pollInput } from "./input";
@@ -89,7 +89,10 @@ function medalFor(courseId: string, time: number): MedalKind {
   return "none";
 }
 
-function selectCourse(id: string): void {
+let courseSwitchSeq = 0;
+let switchingCourse = false;
+
+function applyLoadedCourse(id: string): void {
   const c = setCourse(id);
   activateCourseWorld(physicsWorld, c.id);
   applyCourseMood(c.mood);
@@ -111,6 +114,21 @@ function selectCourse(id: string): void {
   holdMarble(c.startS, POS);
   snapCamera();
   hud.refreshTrackSelection();
+}
+
+async function selectCourse(id: string): Promise<void> {
+  const seq = ++courseSwitchSeq;
+  switchingCourse = true;
+  try {
+    await ensureWorldLoaded(id);
+    if (seq !== courseSwitchSeq) return;
+    applyLoadedCourse(id);
+  } catch (err) {
+    console.error(err);
+    if (seq === courseSwitchSeq) hud.toast("FAILED TO LOAD COURSE", "warn");
+  } finally {
+    if (seq === courseSwitchSeq) switchingCourse = false;
+  }
 }
 
 function beginCountdown(): void {
@@ -433,7 +451,7 @@ function frameUpdate(dt: number): void {
   if (game.phase === "title") {
     progressS = c.startS;
     holdMarble(c.startS, POS);
-    if (drive.confirmPressed) beginCountdown();
+    if (drive.confirmPressed && !switchingCourse) beginCountdown();
   } else if (game.phase === "countdown") {
     holdMarble(c.startS, POS);
     countdownT -= dt;
@@ -533,22 +551,25 @@ export function initGame(world: RAPIER.World): void {
   physicsWorld = world;
   RAY = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
   createMarblePhysics(world);
-  selectCourse("skyrail");
+  applyLoadedCourse("skyrail");
+  prefetchOtherWorlds();
 
-  hud.hudActions.onStart = () => { if (game.phase === "title") { sfx.unlockAudio(); sfx.click(); beginCountdown(); } };
+  hud.hudActions.onStart = () => { if (game.phase === "title" && !switchingCourse) { sfx.unlockAudio(); sfx.click(); beginCountdown(); } };
   hud.hudActions.onRestart = () => { if (game.phase === "finished" || game.paused) { sfx.unlockAudio(); sfx.click(); beginCountdown(); } };
   hud.hudActions.onTitle = () => { if (game.phase === "finished" || game.paused) { sfx.unlockAudio(); sfx.click(); returnToTitle(); } };
   hud.hudActions.onResume = () => { if (game.paused) { sfx.click(); setPaused(false); } };
   hud.hudActions.onRespawn = () => { if (game.phase === "running" && !game.paused && respawnGrace <= 0) doRespawn(false); };
   hud.hudActions.onTogglePause = () => { if (game.phase === "running") { sfx.unlockAudio(); setPaused(!game.paused); } };
   hud.hudActions.onToggleMute = () => { sfx.unlockAudio(); game.muted = sfx.toggleMute(); hud.refreshMute(); };
-  hud.hudActions.onSelectCourse = (id) => { if (game.phase === "title") { sfx.unlockAudio(); sfx.click(); selectCourse(id); } };
+  hud.hudActions.onSelectCourse = (id) => { if (game.phase === "title") { sfx.unlockAudio(); sfx.click(); void selectCourse(id); } };
   hud.hudActions.onNextCourse = () => {
-    if (game.phase === "finished") {
+    if (game.phase === "finished" && !switchingCourse) {
       sfx.unlockAudio(); sfx.click();
       const idx = COURSES.findIndex((item) => item.id === currentCourse().id);
-      selectCourse(COURSES[(idx + 1) % COURSES.length].id);
-      beginCountdown();
+      const nextId = COURSES[(idx + 1) % COURSES.length].id;
+      void selectCourse(nextId).then(() => {
+        if (game.courseId === nextId && game.phase === "finished") beginCountdown();
+      });
     }
   };
   hud.hudActions.onSelectSkin = (id) => { if (game.phase === "title") { sfx.unlockAudio(); sfx.click(); setMarbleSkin(id); hud.refreshSkinSelection(); } };

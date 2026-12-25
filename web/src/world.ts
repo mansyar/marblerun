@@ -1,7 +1,7 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { Mesh, MeshStandardMaterial, Object3D, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { scene } from "./environment";
+import { isMobileRenderer, renderer, scene } from "./environment";
 
 export type LoadedWorld = {
   id: string;
@@ -11,16 +11,22 @@ export type LoadedWorld = {
 
 const texLoader = new TextureLoader();
 const gltfLoader = new GLTFLoader();
+const texCache = new Map<string, Texture>();
+const MAX_ANISO = Math.min(isMobileRenderer ? 2 : 4, renderer.capabilities.getMaxAnisotropy());
 
 function loadTiled(url: string, rx: number, ry: number, srgb: boolean): Texture {
+  const key = `${url}|${rx}|${ry}|${srgb ? 1 : 0}`;
+  const cached = texCache.get(key);
+  if (cached) return cached;
   const t = texLoader.load(url);
   t.wrapS = RepeatWrapping;
   t.wrapT = RepeatWrapping;
-  t.anisotropy = 8;
+  t.anisotropy = MAX_ANISO;
   t.repeat.set(rx, ry);
   if (srgb) {
     t.colorSpace = SRGBColorSpace;
   }
+  texCache.set(key, t);
   return t;
 }
 
@@ -78,6 +84,7 @@ function loadGltf(url: string): Promise<Object3D> {
 
 export let propsScene: Object3D;
 const loadedWorlds = new Map<string, LoadedWorld>();
+const loadingWorlds = new Map<string, Promise<LoadedWorld>>();
 let activeCollider: RAPIER.Collider | null = null;
 let activeId = "";
 
@@ -87,58 +94,93 @@ const WORLD_URLS: Record<string, string> = {
   cloudbreak: "/assets/models/cloudbreak.glb",
 };
 
+function loadWorld(id: string): Promise<LoadedWorld> {
+  const cached = loadedWorlds.get(id);
+  if (cached) return Promise.resolve(cached);
+  const inflight = loadingWorlds.get(id);
+  if (inflight) return inflight;
+
+  const url = WORLD_URLS[id] ?? WORLD_URLS.skyrail;
+  const promise = loadGltf(url).then((root) => {
+    root.name = `world_${id}`;
+    root.updateMatrixWorld(true);
+    applyMaterials(root);
+
+    const verts: number[] = [];
+    const inds: number[] = [];
+    const pt = new Vector3();
+    root.traverse((o) => {
+      if (!(o instanceof Mesh)) return;
+      if (o.name.startsWith("col_")) {
+        o.visible = false;
+      } else {
+        o.castShadow = true;
+        o.receiveShadow = true;
+        return;
+      }
+      const pos = o.geometry.attributes.position;
+      if (!pos) return;
+      const base = verts.length / 3;
+      for (let i = 0; i < pos.count; i += 1) {
+        pt.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(o.matrixWorld);
+        verts.push(pt.x, pt.y, pt.z);
+      }
+      const idx = o.geometry.index;
+      if (idx) {
+        for (let i = 0; i < idx.count; i += 1) inds.push(base + idx.getX(i));
+      } else {
+        for (let i = 0; i < pos.count; i += 1) inds.push(base + i);
+      }
+    });
+
+    const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(inds))
+      .setFriction(0.65)
+      .setRestitution(0.02);
+
+    root.visible = false;
+    scene.add(root);
+    const loaded = { id, root, desc };
+    loadedWorlds.set(id, loaded);
+    loadingWorlds.delete(id);
+    return loaded;
+  }).catch((err) => {
+    loadingWorlds.delete(id);
+    throw err;
+  });
+
+  loadingWorlds.set(id, promise);
+  return promise;
+}
+
 export async function preloadAssets(onProgress?: (label: string) => void): Promise<void> {
-  onProgress?.("Loading props...");
-  propsScene = await loadGltf("/assets/models/props.glb");
+  onProgress?.("Loading Skyrail...");
+  const [props] = await Promise.all([
+    loadGltf("/assets/models/props.glb"),
+    loadWorld("skyrail"),
+  ]);
+  propsScene = props;
   propsScene.updateMatrixWorld(true);
+}
 
-  onProgress?.("Loading tracks...");
-  const entries = Object.entries(WORLD_URLS);
-  const results = await Promise.all(
-    entries.map(async ([id, url]) => {
-      const root = await loadGltf(url);
-      root.name = `world_${id}`;
-      root.updateMatrixWorld(true);
-      applyMaterials(root);
+/** Ensures a course world GLB + trimesh collider are loaded before activating it. */
+export function ensureWorldLoaded(id: string): Promise<LoadedWorld> {
+  return loadWorld(id);
+}
 
-      const verts: number[] = [];
-      const inds: number[] = [];
-      const pt = new Vector3();
-      root.traverse((o) => {
-        if (!(o instanceof Mesh)) return;
-        if (o.name.startsWith("col_")) {
-          o.visible = false;
-        } else {
-          o.castShadow = true;
-          o.receiveShadow = true;
-          return;
-        }
-        const pos = o.geometry.attributes.position;
-        if (!pos) return;
-        const base = verts.length / 3;
-        for (let i = 0; i < pos.count; i += 1) {
-          pt.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(o.matrixWorld);
-          verts.push(pt.x, pt.y, pt.z);
-        }
-        const idx = o.geometry.index;
-        if (idx) {
-          for (let i = 0; i < idx.count; i += 1) inds.push(base + idx.getX(i));
-        } else {
-          for (let i = 0; i < pos.count; i += 1) inds.push(base + i);
-        }
-      });
-
-      const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(inds))
-        .setFriction(0.65)
-        .setRestitution(0.02);
-
-      root.visible = false;
-      scene.add(root);
-      return { id, root, desc };
-    }),
-  );
-  for (const r of results) {
-    loadedWorlds.set(r.id, r);
+/** Quietly warms the remaining courses in the background after initial boot. */
+export function prefetchOtherWorlds(): void {
+  const run = () => {
+    for (const id of Object.keys(WORLD_URLS)) {
+      if (!loadedWorlds.has(id) && !loadingWorlds.has(id)) {
+        loadWorld(id).catch(() => {});
+      }
+    }
+  };
+  const win = window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void };
+  if (win.requestIdleCallback) {
+    win.requestIdleCallback(run, { timeout: 3000 });
+  } else {
+    setTimeout(run, 1800);
   }
 }
 

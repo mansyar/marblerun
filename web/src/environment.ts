@@ -6,6 +6,7 @@ import {
   Fog,
   HemisphereLight,
   Mesh,
+  PCFShadowMap,
   PCFSoftShadowMap,
   PlaneGeometry,
   Scene,
@@ -37,14 +38,16 @@ canvas.addEventListener("webglcontextrestored", () => {
   webglLost = false;
   contextStateCb?.(false);
 });
-export const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+export const isMobileRenderer = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+export const MAX_DPR = isMobileRenderer ? 1.5 : 2;
+export const renderer = new WebGLRenderer({ canvas, antialias: !isMobileRenderer, powerPreference: "high-performance" });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_DPR));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = SRGBColorSpace;
 renderer.toneMapping = ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = PCFSoftShadowMap;
+renderer.shadowMap.type = isMobileRenderer ? PCFShadowMap : PCFSoftShadowMap;
 
 export const scene = new Scene();
 scene.background = new Color(SKY);
@@ -108,15 +111,16 @@ sun.position.copy(SUN_DIRECTION).multiplyScalar(75).add(new Vector3(14, 4, -6));
 sun.target.position.set(14, 4, -6);
 scene.add(sun.target);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+const shadowRes = isMobileRenderer ? 1024 : 2048;
+sun.shadow.mapSize.set(shadowRes, shadowRes);
 sun.shadow.bias = -0.0005;
 sun.shadow.normalBias = 0.04;
-sun.shadow.camera.left = -45;
-sun.shadow.camera.right = 45;
-sun.shadow.camera.top = 45;
-sun.shadow.camera.bottom = -45;
+sun.shadow.camera.left = -30;
+sun.shadow.camera.right = 30;
+sun.shadow.camera.top = 30;
+sun.shadow.camera.bottom = -30;
 sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 190;
+sun.shadow.camera.far = 175;
 scene.add(sun);
 
 /** Follows the marble roughly so the crisp shadow frustum stays centred on play. */

@@ -33,5 +33,12 @@ export default defineConfig({
     outDir: "dist",
     target: "es2022",
     assetsInlineLimit: 4096,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ["three"],
+        },
+      },
+    },
   },
 });

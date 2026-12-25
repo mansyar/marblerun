@@ -1,12 +1,22 @@
-import { AdditiveBlending, Color, Sprite, SpriteMaterial, TextureLoader, Vector3 } from "three";
-import { scene } from "./environment";
+import {
+  AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  Points,
+  ShaderMaterial,
+  TextureLoader,
+  Vector3,
+} from "three";
+import { MAX_DPR, scene } from "./environment";
 
 const softTex = new TextureLoader().load("/assets/textures/particles/soft.png");
 
+const MAX_PARTICLES = 240;
+
 type Particle = {
-  sprite: Sprite;
-  mat: SpriteMaterial;
   vel: Vector3;
+  pos: Vector3;
   age: number;
   life: number;
   size0: number;
@@ -18,25 +28,72 @@ type Particle = {
   active: boolean;
 };
 
-const MAX_PARTICLES = 240;
-const pool: Particle[] = [];
+const positions = new Float32Array(MAX_PARTICLES * 3);
+const colors = new Float32Array(MAX_PARTICLES * 3);
+const sizes = new Float32Array(MAX_PARTICLES);
+const alphas = new Float32Array(MAX_PARTICLES);
 
+const geo = new BufferGeometry();
+const posAttr = new BufferAttribute(positions, 3);
+const colAttr = new BufferAttribute(colors, 3);
+const sizeAttr = new BufferAttribute(sizes, 1);
+const alphaAttr = new BufferAttribute(alphas, 1);
+geo.setAttribute("position", posAttr);
+geo.setAttribute("aColor", colAttr);
+geo.setAttribute("aSize", sizeAttr);
+geo.setAttribute("aAlpha", alphaAttr);
+
+const mat = new ShaderMaterial({
+  uniforms: {
+    uMap: { value: softTex },
+    uScale: { value: Math.max(1, window.innerHeight) * Math.min(window.devicePixelRatio || 1, MAX_DPR) * 0.92 },
+  },
+  vertexShader: `
+    attribute vec3 aColor;
+    attribute float aSize;
+    attribute float aAlpha;
+    uniform float uScale;
+    varying vec3 vColor;
+    varying float vAlpha;
+    void main() {
+      vColor = aColor;
+      vAlpha = aAlpha;
+      vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = aAlpha > 0.001 ? clamp((aSize * uScale) / max(0.5, -mvPos.z), 0.0, 128.0) : 0.0;
+      gl_Position = projectionMatrix * mvPos;
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D uMap;
+    varying vec3 vColor;
+    varying float vAlpha;
+    void main() {
+      if (vAlpha <= 0.001) discard;
+      vec4 tex = texture2D(uMap, gl_PointCoord);
+      float a = tex.a * vAlpha;
+      if (a <= 0.002) discard;
+      gl_FragColor = vec4(vColor * tex.rgb, a);
+    }
+  `,
+  transparent: true,
+  depthWrite: false,
+  blending: AdditiveBlending,
+});
+
+const points = new Points(geo, mat);
+points.name = "particles";
+points.frustumCulled = false;
+scene.add(points);
+
+export function resizeParticles(height: number, pixelRatio: number): void {
+  mat.uniforms.uScale.value = Math.max(1, height) * pixelRatio * 0.92;
+}
+
+const pool: Particle[] = [];
 for (let i = 0; i < MAX_PARTICLES; i += 1) {
-  const mat = new SpriteMaterial({
-    map: softTex,
-    transparent: true,
-    depthWrite: false,
-    blending: AdditiveBlending,
-    color: 0xffffff,
-    opacity: 0,
-  });
-  const sprite = new Sprite(mat);
-  sprite.visible = false;
-  scene.add(sprite);
   pool.push({
-    sprite,
-    mat,
     vel: new Vector3(),
+    pos: new Vector3(),
     age: 0,
     life: 1,
     size0: 0.2,
@@ -50,6 +107,8 @@ for (let i = 0; i < MAX_PARTICLES; i += 1) {
 }
 
 let cursor = 0;
+let dirty = false;
+const TMP_COLOR = new Color();
 
 function spawn(
   x: number,
@@ -66,8 +125,9 @@ function spawn(
   fromHex: number,
   toHex: number,
 ): void {
-  const p = pool[cursor];
+  const idx = cursor;
   cursor = (cursor + 1) % MAX_PARTICLES;
+  const p = pool[idx];
   p.active = true;
   p.age = 0;
   p.life = life;
@@ -78,11 +138,18 @@ function spawn(
   p.from.setHex(fromHex);
   p.to.setHex(toHex);
   p.vel.set(vx, vy, vz);
-  p.sprite.position.set(x, y, z);
-  p.sprite.scale.setScalar(size0);
-  p.mat.color.copy(p.from);
-  p.mat.opacity = 1;
-  p.sprite.visible = true;
+  p.pos.set(x, y, z);
+
+  const o = idx * 3;
+  positions[o] = x;
+  positions[o + 1] = y;
+  positions[o + 2] = z;
+  colors[o] = p.from.r;
+  colors[o + 1] = p.from.g;
+  colors[o + 2] = p.from.b;
+  sizes[idx] = size0;
+  alphas[idx] = 1;
+  dirty = true;
 }
 
 export function burst(
@@ -152,13 +219,16 @@ export function updateParticles(dt: number, marblePos: Vector3, speed: number, g
     trailAcc = 0;
   }
 
+  let anyUpdated = dirty;
   for (let i = 0; i < pool.length; i += 1) {
     const p = pool[i];
     if (!p.active) continue;
+    anyUpdated = true;
     p.age += dt;
     if (p.age >= p.life) {
       p.active = false;
-      p.sprite.visible = false;
+      alphas[i] = 0;
+      sizes[i] = 0;
       continue;
     }
     const t = p.age / p.life;
@@ -166,9 +236,25 @@ export function updateParticles(dt: number, marblePos: Vector3, speed: number, g
     p.vel.x *= damp;
     p.vel.y = p.vel.y * damp + p.gravityY * dt;
     p.vel.z *= damp;
-    p.sprite.position.addScaledVector(p.vel, dt);
-    p.sprite.scale.setScalar(p.size0 + (p.size1 - p.size0) * t);
-    p.mat.color.copy(p.from).lerp(p.to, t);
-    p.mat.opacity = 1 - t;
+    p.pos.addScaledVector(p.vel, dt);
+
+    const o = i * 3;
+    positions[o] = p.pos.x;
+    positions[o + 1] = p.pos.y;
+    positions[o + 2] = p.pos.z;
+    TMP_COLOR.copy(p.from).lerp(p.to, t);
+    colors[o] = TMP_COLOR.r;
+    colors[o + 1] = TMP_COLOR.g;
+    colors[o + 2] = TMP_COLOR.b;
+    sizes[i] = p.size0 + (p.size1 - p.size0) * t;
+    alphas[i] = 1 - t;
+  }
+
+  if (anyUpdated) {
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+    sizeAttr.needsUpdate = true;
+    alphaAttr.needsUpdate = true;
+    dirty = false;
   }
 }
