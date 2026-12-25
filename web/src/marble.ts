@@ -3,6 +3,7 @@ import { Color, Mesh, Quaternion, ShaderMaterial, SphereGeometry, Vector3 } from
 import { MARBLE_FRICTION, MARBLE_MASS, MARBLE_RADIUS, MARBLE_RESTITUTION } from "../../src/settings";
 import { CenterSample, currentCourse, sampleAt, trackPoint } from "../../src/track/course";
 import { scene, SUN_DIRECTION } from "./environment";
+import { MORPH_PROFILES, MorphForm } from "./morph";
 import marbleVert from "../../src/game/marble.vert.glsl?raw";
 import marbleFrag from "../../src/game/marble.frag.glsl?raw";
 
@@ -105,12 +106,50 @@ export function getMarbleSkin(): string {
 export function setMarbleSkin(id: string): MarbleSkin {
   activeSkin = findSkin(id);
   try { localStorage.setItem(SKIN_KEY, activeSkin.id); } catch { /* ignore */ }
-  ballMat.uniforms.uDeepA.value.setHex(activeSkin.deepA);
-  ballMat.uniforms.uDeepB.value.setHex(activeSkin.deepB);
-  ballMat.uniforms.uSwirl.value.setHex(activeSkin.swirl);
-  ballMat.uniforms.uStripe.value.setHex(activeSkin.stripe);
-  ballMat.uniforms.uAccent.value.setHex(activeSkin.accent);
+  applyMarbleAppearance(activeMorph);
   return activeSkin;
+}
+
+let activeMorph: MorphForm = "glass";
+let morphScalePop = 0;
+
+function applyMarbleAppearance(form: MorphForm): void {
+  const prof = MORPH_PROFILES[form];
+  const src = prof.colors ?? activeSkin;
+  ballMat.uniforms.uDeepA.value.setHex(src.deepA);
+  ballMat.uniforms.uDeepB.value.setHex(src.deepB);
+  ballMat.uniforms.uSwirl.value.setHex(src.swirl);
+  ballMat.uniforms.uStripe.value.setHex(src.stripe);
+  ballMat.uniforms.uAccent.value.setHex(src.accent);
+}
+
+export function getMarbleMorph(): MorphForm {
+  return activeMorph;
+}
+
+export function setMarbleMorph(form: MorphForm): MorphForm {
+  if (activeMorph === form) return activeMorph;
+  activeMorph = form;
+  morphScalePop = 1.0;
+  applyMarbleAppearance(form);
+  const prof = MORPH_PROFILES[form];
+  if (marbleBody) {
+    marbleBody.setGravityScale(prof.gravityScale, true);
+    marbleBody.setLinearDamping(prof.linearDamping);
+  }
+  return activeMorph;
+}
+
+export function tickMarbleScale(dt: number): void {
+  if (morphScalePop > 0) {
+    morphScalePop = Math.max(0, morphScalePop - dt * 5.2);
+    const k = Math.sin(morphScalePop * Math.PI);
+    const base = activeMorph === "lead" ? 0.96 : activeMorph === "bubble" ? 1.08 : 1.0;
+    marbleMesh.scale.setScalar(base + k * 0.16);
+  } else {
+    const base = activeMorph === "lead" ? 0.96 : activeMorph === "bubble" ? 1.08 : 1.0;
+    marbleMesh.scale.setScalar(base);
+  }
 }
 
 const IDENTITY = new Quaternion();

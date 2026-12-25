@@ -8,6 +8,8 @@ import { GAME_MODES, GameMode } from "./modes";
 import { getActiveTrail, getProgressStats, isSkinUnlocked, TRAIL_STYLES, TrailId } from "./progression";
 import { ACHIEVEMENTS, getUnlockedCount, isAchievementUnlocked } from "./achievements";
 import { fetchLeaderboard, getPlayerName, LeaderboardEntry, setPlayerName } from "./online";
+import { MORPH_PROFILES, MorphForm } from "./morph";
+import { isSwarmEnabled, toggleSwarm } from "./swarm";
 
 export const hudActions = {
   onStart: () => {},
@@ -25,6 +27,7 @@ export const hudActions = {
   onSubmitOnline: (_name: string) => {},
   onShareGhost: () => {},
   onRaceGhost: (_ghostId: string) => {},
+  onCycleMorph: () => {},
   getActiveMode: (): GameMode => "classic",
   getCourseMedal: (_id: string): MedalKind => "none",
 };
@@ -65,6 +68,10 @@ root.innerHTML = `
     <div class="hud-speed-row"><span class="hud-speed-value" id="hud-speed-value">0.0</span><span class="hud-speed-unit">M/S</span></div>
     <div class="hud-speed-track"><div class="hud-speed-fill" id="hud-speed-fill"></div></div>
   </div>
+  <button class="hud-morph-pill" id="btn-morph" title="Morph marble (Q / Shift / 1-3)">
+    <span class="morph-orb" id="morph-orb"></span>
+    <span id="morph-label">GLASS</span>
+  </button>
   <div class="touch-controls">
     <div class="touch-left">
       <div class="touch-pad" id="t-pad">
@@ -170,6 +177,7 @@ root.innerHTML = `
     </div>
     <div class="pause-toggles">
       <button class="mute-pill" id="btn-mute">SOUND ON</button>
+      <button class="mute-pill" id="btn-swarm">SWARM ON</button>
       <button class="mute-pill touch-only-pill" id="btn-haptics">HAPTICS ON</button>
       <button class="mute-pill touch-only-pill" id="btn-steer">STEER: PAD</button>
     </div>
@@ -328,6 +336,10 @@ const resultTimeEl = $("result-time");
 const resultMetaEl = $("result-meta");
 const btnNext = $("btn-next");
 const btnMute = $("btn-mute");
+const btnSwarm = $("btn-swarm");
+const btnMorph = $("btn-morph");
+const morphOrbEl = $("morph-orb");
+const morphLabelEl = $("morph-label");
 const btnHaptics = $("btn-haptics");
 const btnSteer = $("btn-steer");
 const btnInstall = $("btn-install");
@@ -466,6 +478,8 @@ $("btn-resume").addEventListener("click", () => hudActions.onResume());
 $("btn-pause-restart").addEventListener("click", () => hudActions.onRestart());
 $("btn-pause-title").addEventListener("click", () => hudActions.onTitle());
 $("btn-mute").addEventListener("click", () => hudActions.onToggleMute());
+btnSwarm.addEventListener("click", () => { toggleSwarm(); refreshMobileToggles(); haptics.tap(); });
+btnMorph.addEventListener("pointerdown", (e) => { e.preventDefault(); hudActions.onCycleMorph(); });
 btnHaptics.addEventListener("click", () => { toggleHaptics(); refreshMobileToggles(); });
 btnSteer.addEventListener("click", () => {
   const next = getSteerMode() === "pad" ? "tilt" : "pad";
@@ -547,7 +561,16 @@ export function refreshTrackSelection(): void {
   lastBest = "";
 }
 
+export function refreshMorphBadge(form: MorphForm): void {
+  const prof = MORPH_PROFILES[form];
+  morphOrbEl.style.background = prof.swatch;
+  morphLabelEl.textContent = prof.label;
+}
+
 export function refreshMobileToggles(): void {
+  const sw = isSwarmEnabled();
+  btnSwarm.textContent = sw ? "SWARM ON" : "SWARM OFF";
+  btnSwarm.className = sw ? "mute-pill" : "mute-pill muted";
   const hap = isHapticsEnabled();
   btnHaptics.textContent = hap ? "HAPTICS ON" : "HAPTICS OFF";
   btnHaptics.className = hap ? "mute-pill touch-only-pill" : "mute-pill touch-only-pill muted";

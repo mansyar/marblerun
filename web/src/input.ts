@@ -6,6 +6,8 @@ export type DriveInput = {
   confirmPressed: boolean;
   pausePressed: boolean;
   mutePressed: boolean;
+  morphPressed: boolean;
+  morphTarget: "glass" | "lead" | "bubble" | null;
 };
 
 export const drive: DriveInput = {
@@ -16,6 +18,8 @@ export const drive: DriveInput = {
   confirmPressed: false,
   pausePressed: false,
   mutePressed: false,
+  morphPressed: false,
+  morphTarget: null,
 };
 
 export const touchState = {
@@ -209,6 +213,10 @@ export function pollInput(running: boolean): void {
   if (consume("Enter") || consume("NumpadEnter")) drive.confirmPressed = true;
   if (consume("Escape") || consume("KeyP")) drive.pausePressed = true;
   if (consume("KeyM")) drive.mutePressed = true;
+  if (consume("KeyQ") || consume("ShiftLeft") || consume("ShiftRight")) drive.morphPressed = true;
+  if (consume("Digit1")) drive.morphTarget = "glass";
+  if (consume("Digit2")) drive.morphTarget = "lead";
+  if (consume("Digit3")) drive.morphTarget = "bubble";
   justPressed.clear();
 
   const pads = navigator.getGamepads?.();

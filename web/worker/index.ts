@@ -92,6 +92,38 @@ async function handleLeaderboard(url: URL, env: Env): Promise<Response> {
   return json({ course: queryCourse, mode, runs: results }, 200, "public, max-age=15");
 }
 
+async function handleSwarm(url: URL, env: Env): Promise<Response> {
+  const course = url.searchParams.get("course") ?? "skyrail";
+  const mode = url.searchParams.get("mode") ?? "classic";
+  const limitRaw = Number(url.searchParams.get("limit") ?? 12);
+  const limit = Math.max(1, Math.min(16, Number.isFinite(limitRaw) ? Math.floor(limitRaw) : 12));
+
+  if (!VALID_COURSES.has(course) || !VALID_MODES.has(mode) || mode === "endless") {
+    return json({ course, mode, swarm: [] }, 200, "public, max-age=60");
+  }
+
+  const { results } = await env.DB.prepare(
+    `SELECT r.id, r.name, r.skin, r.value, g.frames
+     FROM runs r
+     INNER JOIN ghosts g ON g.id = r.ghost_id
+     WHERE r.course_id = ? AND r.mode = ?
+     ORDER BY r.value ASC, r.created_at ASC
+     LIMIT ?`,
+  )
+    .bind(course, mode, limit)
+    .all<{ id: string; name: string; skin: string; value: number; frames: string }>();
+
+  const swarm = results.map((row) => ({
+    id: row.id,
+    name: row.name,
+    skin: row.skin,
+    value: row.value,
+    frames: JSON.parse(row.frames),
+  }));
+
+  return json({ course, mode, swarm }, 200, "public, max-age=60");
+}
+
 async function handleGetGhost(id: string, env: Env): Promise<Response> {
   if (!/^[a-z0-9]{6,20}$/.test(id)) {
     return json({ error: "Invalid ghost id" }, 400);
@@ -226,6 +258,9 @@ export default {
       try {
         if (url.pathname === "/api/leaderboard" && request.method === "GET") {
           return await handleLeaderboard(url, env);
+        }
+        if (url.pathname === "/api/swarm" && request.method === "GET") {
+          return await handleSwarm(url, env);
         }
         if (url.pathname === "/api/runs" && request.method === "POST") {
           return await handlePostRun(request, env);

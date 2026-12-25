@@ -19,10 +19,11 @@ import { COURSES, COURSE_STEP, currentCourse, flatForwardAt, flatRightAt, sample
 import { applyCourseMood, onWebGLContextState, renderer, scene, setLightningFlash, skyDome, updateSunFollow, webglLost } from "./environment";
 import { applyLandmarkMood } from "./landmarks";
 import { activateCourseWorld, ensureWorldLoaded, hideAllCourseWorlds, prefetchOtherWorlds } from "./world";
-import { createMarblePhysics, getMarbleSkin, holdMarble, marbleBody, marbleCollider, marbleMesh, marblePosition, placeMarble, setMarbleSkin, syncMarbleSun, syncMarbleVisual } from "./marble";
+import { createMarblePhysics, getMarbleMorph, getMarbleSkin, holdMarble, marbleBody, marbleCollider, marbleMesh, marblePosition, placeMarble, setMarbleMorph, setMarbleSkin, syncMarbleSun, syncMarbleVisual, tickMarbleScale } from "./marble";
+import { MORPH_PROFILES, MorphForm, nextMorphForm } from "./morph";
 import { addCameraShake, gameCamera, setCameraMode, snapCamera, updateCamera } from "./camera";
 import { calibrateTilt, drive, pollInput, setMirrorInput } from "./input";
-import { setTrailStyle, updateParticles } from "./particles";
+import { burst, setTrailStyle, updateParticles } from "./particles";
 import { haptics } from "./haptics";
 import { setWakeLockWanted } from "./wakelock";
 import { bestKey, GameMode } from "./modes";
@@ -35,6 +36,7 @@ import * as hud from "./hud";
 import * as sfx from "./audio";
 import * as fx from "./features";
 import * as ghost from "./ghost";
+import * as swarm from "./swarm";
 
 const STAR_RADIUS = 0.78;
 const COUNTDOWN_STEP = 0.8;
@@ -70,6 +72,8 @@ let respawnGrace = 0;
 let finishHold = 0;
 let steerSmooth = 0;
 let lowBlend = 0;
+let morphCooldown = 0;
+let pendingSwarmToast = 0;
 let bumperCooldown: number[] = [];
 let sweeperCooldown: number[] = [];
 let ringUsed: boolean[] = [];
@@ -177,6 +181,39 @@ function writeEndlessBest(dist: number): void {
   }
 }
 
+function applyMorph(form: MorphForm, silent: boolean = false): void {
+  if (!silent && (morphCooldown > 0 || form === getMarbleMorph())) return;
+  setMarbleMorph(form);
+  hud.refreshMorphBadge(form);
+  if (silent) {
+    morphCooldown = 0;
+    return;
+  }
+  morphCooldown = 0.22;
+  const prof = MORPH_PROFILES[form];
+  marblePosition(POS);
+  burst(
+    POS.x,
+    POS.y,
+    POS.z,
+    18,
+    prof.particleFrom,
+    prof.particleTo,
+    1.4,
+    4.2,
+    0.22,
+    0.45,
+    0.22,
+    0.0,
+    form === "lead" ? -7.5 : form === "bubble" ? 2.4 : -1.5,
+    2.6,
+    form === "bubble" ? 0.6 : 0.0,
+  );
+  sfx.morph(form);
+  haptics.tap();
+  addCameraShake(form === "lead" ? 0.08 : 0.04);
+}
+
 function finishEndlessRun(): void {
   const dist = Math.floor(Math.max(0, progressS - 1.2));
   game.phase = "finished";
@@ -189,6 +226,7 @@ function finishEndlessRun(): void {
   if (game.newBest) writeEndlessBest(dist);
   game.bestTime = endlessBestDist;
   game.progress = 1;
+  swarm.hideSwarm();
   setCameraMode("finish", false);
   setWakeLockWanted(false);
   if (game.newBest) slowMoT = 0.85;
@@ -236,8 +274,11 @@ function beginCountdown(): void {
   finishHold = 0;
   lowBlend = 0;
   endlessMoodIdx = -1;
+  pendingSwarmToast = 0;
+  applyMorph("glass", true);
   calibrateTilt();
   setWakeLockWanted(true);
+  swarm.clearSwarm();
   if (isEndless) {
     hideAllCourseWorlds(physicsWorld);
     initEndless(physicsWorld);
@@ -251,6 +292,11 @@ function beginCountdown(): void {
   } else {
     fx.resetFeatures();
     holdMarble(c.startS, POS);
+    void swarm.loadSwarm(c.id, activeMode).then((n) => {
+      if (n <= 0) return;
+      if (game.phase === "running") hud.toast(`SWARM: ${n} GHOSTS`, "good");
+      else if (game.phase === "countdown") pendingSwarmToast = n;
+    });
   }
   ghost.hideGhost();
   hud.hideScreens();
@@ -291,9 +337,12 @@ function returnToTitle(): void {
   hasPausedPose = false;
   game.phase = "title";
   slowMoT = 0;
+  pendingSwarmToast = 0;
+  applyMorph("glass", true);
   setWakeLockWanted(false);
   fx.resetFeatures();
   ghost.hideGhost();
+  swarm.hideSwarm();
   hud.showTitle();
   hud.clearToast();
   setCameraMode("title", false);
@@ -317,6 +366,7 @@ function doRespawn(fell: boolean): void {
   airTime = 0;
   ringUsed.fill(false);
   fx.resetBoostRings();
+  applyMorph("glass", true);
   if (fell) {
     game.falls += 1;
     sfx.fall();
@@ -405,6 +455,7 @@ function fixedUpdate(dt: number): void {
     airTime += dt;
   }
 
+  const mp = MORPH_PROFILES[getMarbleMorph()];
   const v = body.linvel();
   const fwdSpeed = v.x * FWD.x + v.z * FWD.z;
   const sideSpeed = v.x * RIGHT.x + v.z * RIGHT.z;
@@ -415,10 +466,10 @@ function fixedUpdate(dt: number): void {
   const steer = drive.steer * control;
 
   if (forward > 0 && fwdSpeed < MAX_SPEED) {
-    const a = ACCEL * forward * (grounded ? 1 : AIR_ACCEL / ACCEL);
+    const a = ACCEL * mp.accelMult * forward * (grounded ? 1 : AIR_ACCEL / ACCEL);
     fxForce += FWD.x * a; fzForce += FWD.z * a;
   } else if (forward < 0) {
-    const a = (fwdSpeed > 0.5 ? BRAKE_DECEL : ACCEL * 0.55) * forward * (grounded ? 1 : fwdSpeed > 0.5 ? 0.12 : 0.4);
+    const a = (fwdSpeed > 0.5 ? BRAKE_DECEL : ACCEL * mp.accelMult * 0.55) * forward * (grounded ? 1 : fwdSpeed > 0.5 ? 0.12 : 0.4);
     fxForce += FWD.x * a; fzForce += FWD.z * a;
   }
   if (steer !== 0) {
@@ -445,7 +496,7 @@ function fixedUpdate(dt: number): void {
   jumpBuffer -= dt;
   if (drive.jumpPressed) { jumpBuffer = 0.16; drive.jumpPressed = false; }
   if (jumpBuffer > 0 && (grounded || airTime <= COYOTE_TIME) && respawnGrace <= 0) {
-    body.setLinvel({ x: v.x + FWD.x * 0.45, y: (v.y > 0 ? v.y * 0.4 : 0) + JUMP_SPEED, z: v.z + FWD.z * 0.45 }, true);
+    body.setLinvel({ x: v.x + FWD.x * 0.45, y: (v.y > 0 ? v.y * 0.4 : 0) + JUMP_SPEED * mp.jumpMult, z: v.z + FWD.z * 0.45 }, true);
     jumpBuffer = 0; grounded = false; airTime = COYOTE_TIME + 0.05;
     sfx.jump(); haptics.jump(); fx.jumpFx(pos.x, pos.y, pos.z);
   }
@@ -472,7 +523,7 @@ function fixedUpdate(dt: number): void {
         body.setTranslation({ x: pos.x + nx * push, y: pos.y, z: pos.z + nz * push }, true);
         const cv = body.linvel();
         const vn = cv.x * nx + cv.z * nz;
-        const dv = Math.max(4.6, -vn * 1.15) - vn;
+        const dv = Math.max(4.6, -vn * 1.15) * mp.bumperResist - vn;
         body.setLinvel({ x: cv.x + nx * dv, y: Math.max(cv.y, 0.35), z: cv.z + nz * dv }, true);
         sfx.bumper(); haptics.hit(); addCameraShake(0.15);
       },
@@ -554,7 +605,7 @@ function fixedUpdate(dt: number): void {
       if (cd <= 0) {
         const cv = body.linvel();
         const vn = cv.x * nx + cv.z * nz;
-        const dv = Math.max(4.6, -vn * 1.15) - vn;
+        const dv = Math.max(4.6, -vn * 1.15) * mp.bumperResist - vn;
         body.setLinvel({ x: cv.x + nx * dv, y: Math.max(cv.y, 0.35), z: cv.z + nz * dv }, true);
         bumperCooldown[i] = 0.14; sfx.bumper(); haptics.hit(); addCameraShake(0.16); fx.hitBumperFx(i);
       }
@@ -578,7 +629,7 @@ function fixedUpdate(dt: number): void {
         nx = nx * 0.45 + VEL.x * sd * 0.55; nz = nz * 0.45 + VEL.z * sd * 0.55;
         const nl = Math.max(1e-4, Math.hypot(nx, nz)); nx /= nl; nz /= nl;
         const cv = body.linvel();
-        const kick = 4.2 + Math.abs(angVel) * 0.9;
+        const kick = (4.2 + Math.abs(angVel) * 0.9) * mp.bumperResist;
         body.setLinvel({ x: cv.x + nx * kick, y: Math.max(cv.y, 0.25), z: cv.z + nz * kick }, true);
         sweeperCooldown[i] = 0.2; sfx.bonk(); haptics.hit(); addCameraShake(0.18); fx.hitSweeperFx(TMP_PAD.x, TMP_PAD.y, TMP_PAD.z);
       }
@@ -604,6 +655,7 @@ function finishRun(): void {
     ghost.saveGhostBest(c.id, POS, marbleMesh.quaternion, activeMode);
   }
   ghost.hideGhost();
+  swarm.hideSwarm();
   game.bestTime = best.time;
   game.bestStars = best.stars;
   game.progress = 1;
@@ -629,10 +681,13 @@ function frameUpdate(dt: number): void {
   if (drive.pausePressed) { drive.pausePressed = false; if (game.phase === "running") setPaused(!game.paused); }
   if (game.paused) {
     drive.confirmPressed = false; drive.respawnPressed = false;
+    drive.morphPressed = false; drive.morphTarget = null;
     sfx.setRoll(0, false, lowBlend);
     hud.syncHud();
     return;
   }
+
+  if (morphCooldown > 0) morphCooldown = Math.max(0, morphCooldown - dt);
 
   const c = currentCourse();
   const isEndless = activeMode === "endless";
@@ -658,9 +713,20 @@ function frameUpdate(dt: number): void {
       sfx.go();
       placeMarble(isEndless ? 1.2 : c.startS, 1.3, MARBLE_RADIUS + 0.05, isEndless ? endlessCourse : undefined);
       progressS = isEndless ? 1.2 : c.startS;
-      if (!isEndless) ghost.startGhostRun();
+      if (!isEndless) {
+        ghost.startGhostRun();
+        if (pendingSwarmToast > 0) {
+          hud.toast(`SWARM: ${pendingSwarmToast} GHOSTS`, "good");
+          pendingSwarmToast = 0;
+        }
+      }
     }
   } else if (game.phase === "running") {
+    if (drive.morphTarget) {
+      applyMorph(drive.morphTarget);
+    } else if (drive.morphPressed) {
+      applyMorph(nextMorphForm(getMarbleMorph()));
+    }
     const pos = marblePosition(POS);
     updateProgress(pos);
     if (isEndless) {
@@ -677,6 +743,7 @@ function frameUpdate(dt: number): void {
       }
     } else {
       ghost.stepGhost(game.time, pos, marbleMesh.quaternion);
+      swarm.stepSwarm(game.time);
     }
     if (respawnGrace > 0) respawnGrace -= dt;
     if (boostFlash > 0) boostFlash -= dt;
@@ -771,8 +838,11 @@ function frameUpdate(dt: number): void {
   steerSmooth = MathUtils.damp(steerSmooth, drive.steer, 9, dt);
   drive.confirmPressed = false;
   drive.respawnPressed = false;
+  drive.morphPressed = false;
+  drive.morphTarget = null;
 
   fx.updateFeatures(dt);
+  tickMarbleScale(dt);
   syncMarbleVisual();
   updateParticles(dt, marbleMesh.position, game.phase === "running" ? game.speed : 0, grounded);
   sfx.setRoll(game.phase === "running" ? game.speed : 0, grounded, lowBlend, game.phase === "running" && onIceNow);
@@ -804,6 +874,8 @@ export function initGame(world: RAPIER.World): void {
   hud.hudActions.onRespawn = () => { if (game.phase === "running" && !game.paused && respawnGrace <= 0) doRespawn(false); };
   hud.hudActions.onTogglePause = () => { if (game.phase === "running") { sfx.unlockAudio(); setPaused(!game.paused); } };
   hud.hudActions.onToggleMute = () => { sfx.unlockAudio(); game.muted = sfx.toggleMute(); hud.refreshMute(); };
+  hud.hudActions.onCycleMorph = () => { if (game.phase === "running" && !game.paused) applyMorph(nextMorphForm(getMarbleMorph())); };
+  hud.refreshMorphBadge(getMarbleMorph());
   hud.hudActions.onSelectCourse = (id) => {
     if (game.phase === "title") {
       sfx.unlockAudio(); sfx.click();
@@ -1022,6 +1094,6 @@ export function initGame(world: RAPIER.World): void {
 
   // Expose tiny read-only state hook for automated smoke checks.
   (window as unknown as { __SKYRAIL__?: unknown }).__SKYRAIL__ = {
-    getState: () => ({ ...game, mode: activeMode, ghost: ghost.hasGhost(), pos: POS.toArray() }),
+    getState: () => ({ ...game, mode: activeMode, morph: getMarbleMorph(), ghost: ghost.hasGhost(), swarmCount: swarm.getSwarmCount(), pos: POS.toArray() }),
   };
 }

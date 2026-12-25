@@ -80,6 +80,26 @@ export async function submitRun(payload: {
   }
 }
 
+export type SwarmGhost = {
+  id: string;
+  name: string;
+  skin: string;
+  value: number;
+  frames: number[];
+};
+
+export async function fetchSwarm(courseId: string, mode: GameMode): Promise<SwarmGhost[]> {
+  if (mode === "endless") return [];
+  try {
+    const res = await fetch(`/api/swarm?course=${encodeURIComponent(courseId)}&mode=${encodeURIComponent(mode)}&limit=12`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { swarm?: SwarmGhost[] };
+    return Array.isArray(data.swarm) ? data.swarm : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchGhost(id: string): Promise<RemoteGhost | null> {
   try {
     const res = await fetch(`/api/ghost/${encodeURIComponent(id)}`);
