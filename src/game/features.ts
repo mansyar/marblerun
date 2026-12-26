@@ -757,6 +757,63 @@ trailEmitter.brightness = 1.15;
 trailEmitter.velocityInheritance = 0;
 marbleRoot.add(trailEmitter);
 
+// Per-hue emitters for the Prism rainbow trail (changing a single emitter's color
+// would tint live particles uniformly, so each hue band keeps its own emitter).
+const PRISM_HEXES: number[] = [
+    0xff5c8a,
+    0xff8a3d,
+    0xffdf4a,
+    0x6bff7a,
+    0x48ffbc,
+    0x47c8ff,
+    0x7f7cff,
+    0xd95cff,
+];
+const prismEmitters: ParticleEmitter[] = [];
+for (let i = 0; i < PRISM_HEXES.length; i += 1) {
+    const pe = new ParticleEmitter();
+    pe.name = "marbleTrailPrism";
+    pe.texture = soft as Texture;
+    pe.enabled = false;
+    pe.rate = 0;
+    pe.lifetime = new NumberRange(0.1, 0.2);
+    pe.speed = new NumberRange(0.1, 0.6);
+    pe.size = new NumberSequence(0.11, 0);
+    pe.color = new ColorSequence(new Color(PRISM_HEXES[i]!), new Color(0xffffff));
+    pe.transparency = new NumberSequence(0, 1);
+    pe.spreadAngle = new Vector2(180, 180);
+    pe.emissionDirection = NormalId.Top;
+    pe.orientation = ParticleOrientation.FacingCamera;
+    pe.shape = "Sphere";
+    pe.shapePartial = 0.3;
+    pe.acceleration = new Vector3(0, 0.5, 0);
+    pe.lightEmission = 0.9;
+    pe.brightness = 1.15;
+    pe.velocityInheritance = 0;
+    scene.add(pe);
+    prismEmitters.push(pe);
+}
+
+let trailRainbow = false;
+let trailAcc = 0;
+let trailHueIdx = 0;
+const TRAIL_POS = new Vector3();
+
+export function setTrailStyle(fromHex: number, toHex: number, rainbow: boolean = false): void {
+    trailRainbow = rainbow;
+    trailAcc = 0;
+    if (rainbow) {
+        trailEmitter.rate = 0;
+        trailEmitter.clear();
+        return;
+    }
+    trailEmitter.color = new ColorSequence(new Color(fromHex), new Color(toHex));
+    trailEmitter.clear();
+    for (const pe of prismEmitters) {
+        pe.clear();
+    }
+}
+
 function burstAt(emitter: ParticleEmitter, x: number, y: number, z: number, count: number, velocity?: Vector3): void {
     const pos = new Vector3(x, y, z);
     if (velocity === undefined) {
@@ -955,7 +1012,31 @@ rebuildCourseFeatures();
 /** Per-frame animation for stars, chevrons, lanterns, obstacles and the marble's speed trail. */
 export function updateFeatures(dt: number, speed: number, grounded: boolean): void {
     spinTime += dt;
-    trailEmitter.rate = grounded && speed > 4.5 ? Math.min(30, (speed - 4.5) * 5) : 0;
+    if (grounded && speed > 4.5) {
+        const rate = Math.min(30, (speed - 4.5) * 5);
+        if (trailRainbow) {
+            trailEmitter.rate = 0;
+            trailAcc += dt * rate;
+            while (trailAcc >= 1) {
+                trailAcc -= 1;
+                const pe = prismEmitters[trailHueIdx]!;
+                trailHueIdx = (trailHueIdx + 1) % prismEmitters.length;
+                TRAIL_POS.set(
+                    marbleRoot.position.x + (Math.random() - 0.5) * 0.14,
+                    marbleRoot.position.y + (Math.random() - 0.5) * 0.1,
+                    marbleRoot.position.z + (Math.random() - 0.5) * 0.14,
+                );
+                pe.position.copy(TRAIL_POS);
+                pe.emit(1);
+            }
+        } else {
+            trailAcc = 0;
+            trailEmitter.rate = rate;
+        }
+    } else {
+        trailAcc = 0;
+        trailEmitter.rate = 0;
+    }
     for (let i = 0; i < starVisuals.length; i += 1) {
         const v = starVisuals[i]!;
         if (v.taken) {

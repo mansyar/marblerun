@@ -3,8 +3,9 @@ import { storage } from "clay";
 import { QueryFilterFlags, world } from "clay/physics";
 import { COURSES, currentCourse, setCourse, sampleAt, flatForwardAt, flatRightAt, COURSE_STEP } from "../track/course";
 import { activateCourseWorld, hideAllCourseWorlds } from "../world/world";
-import { applyCourseMood, skyDome } from "../world/environment";
+import { applyCourseMood, setLightningFlash, skyDome } from "../world/environment";
 import { applyLandmarkMood } from "../world/landmarks";
+import { setWeather, updateWeather } from "../world/weather";
 import {
     ACCEL,
     AIR_ACCEL,
@@ -24,7 +25,7 @@ import { pollInput, drive, setMirrorInput } from "./input";
 import { getMarbleMorph, getMarbleSkin, marbleBody, marbleCollider, marblePosition, marbleRoot, placeMarble, holdMarble, setMarbleMorph, setMarbleSkin, syncMarbleSun, tickMarbleScale } from "./marble";
 import { getMorphProfile, MorphForm, nextMorphForm } from "./morph";
 import { bestKey, GameMode } from "./modes";
-import { getProgressStats, isSkinUnlocked, medalForTime, setActiveTrail } from "./progression";
+import { getProgressStats, getActiveTrail, isSkinUnlocked, medalForTime, setActiveTrail } from "./progression";
 import { checkProgressAchievements, onAchievementUnlocked, unlockAchievement } from "./achievements";
 import { dailyCourseId, getDailyBest, getDailyDateKey, getDailyStreak, getDailyThemeId, recordDailyCompletion } from "./daily";
 import { addFlowEvent, consumeCleanSwap, getFlowSnapshot, noteFlowMorph, resetFlow, saveFlowBest, tickIceDriftFlow, updateFlow } from "./flow";
@@ -82,12 +83,18 @@ function applyModeEffects(): void {
     setMirrorInput(activeMode === "mirror");
 }
 
+function refreshActiveTrail(): void {
+    const tr = getActiveTrail();
+    fx.setTrailStyle(tr.from, tr.to, tr.rainbow);
+}
+
 function applyDailyEnvironment(dateKey: string): void {
     activeDailyDateKey = dateKey;
     activeDailyThemeId = getDailyThemeId(dateKey);
     const themeCourse = COURSES.find((item) => item.id === activeDailyThemeId) ?? COURSES[0]!;
     applyCourseMood(themeCourse.mood);
     applyLandmarkMood(themeCourse.mood);
+    setWeather(themeCourse.weather);
     sfx.setMusicTheme(sfx.themeForCourse(themeCourse.id));
     syncMarbleSun();
 }
@@ -105,10 +112,12 @@ function triggerFlowReward(points: number, label: string, bumpCombo: boolean = t
 if (!isSkinUnlocked(getMarbleSkin(), getProgressStats()).unlocked) {
     setMarbleSkin("cobalt");
 }
+refreshActiveTrail();
 onAchievementUnlocked((def) => {
     sfx.achievement();
     hud.toast(`TROPHY: ${def.title.toUpperCase()}`, "good");
 });
+setWeather(currentCourse().weather);
 sfx.setMusicTheme(sfx.themeForCourse(currentCourse().id));
 
 let best: BestRecord = readBestFor(currentCourse().id, activeMode);
@@ -231,6 +240,7 @@ export function selectCourse(id: string): void {
     activateCourseWorld(c.id);
     applyCourseMood(c.mood);
     applyLandmarkMood(c.mood);
+    setWeather(c.weather);
     sfx.setMusicTheme(sfx.themeForCourse(c.id));
     syncMarbleSun();
     fx.rebuildCourseFeatures();
@@ -435,6 +445,7 @@ function beginCountdown(): void {
         initEndless();
         applyCourseMood(COURSES[0]!.mood);
         applyLandmarkMood(COURSES[0]!.mood);
+        setWeather("none");
         sfx.setMusicTheme("day");
         syncMarbleSun();
         holdMarble(1.2, POS, endlessCourse);
@@ -496,6 +507,11 @@ export function returnToTitle(): void {
     setCameraMode("title", false);
     if (activeMode === "endless") {
         initEndless();
+        applyCourseMood(COURSES[0]!.mood);
+        applyLandmarkMood(COURSES[0]!.mood);
+        setWeather("none");
+        sfx.setMusicTheme("day");
+        syncMarbleSun();
         progressS = 1.2;
         holdMarble(1.2, POS, endlessCourse);
     } else if (activeMode === "daily") {
@@ -646,6 +662,7 @@ hud.hudActions.onSelectMode = (mode: GameMode) => {
             applyModeEffects();
             applyCourseMood(COURSES[0]!.mood);
             applyLandmarkMood(COURSES[0]!.mood);
+            setWeather("none");
             sfx.setMusicTheme("day");
             syncMarbleSun();
             holdMarble(1.2, POS, endlessCourse);
@@ -709,6 +726,7 @@ hud.hudActions.onSelectTrail = (id) => {
         return;
     }
     sfx.click();
+    refreshActiveTrail();
     hud.refreshSkinSelection();
 };
 hud.hudActions.getActiveMode = () => activeMode;
@@ -1409,6 +1427,7 @@ function updateRunning(dt: number): void {
             const mc = COURSES[moodIdx]!;
             applyCourseMood(mc.mood);
             applyLandmarkMood(mc.mood);
+            setWeather(mc.weather);
             sfx.setMusicTheme(sfx.themeForCourse(mc.id));
         }
     } else {
@@ -1596,5 +1615,7 @@ export function lateUpdate(dt: number): void {
         lowBlend,
         useProc ? { samples: endlessCourse.samples, startS: 1.2 } : undefined,
     );
+    const flash = updateWeather(dt, gameCamera.position);
+    setLightningFlash(flash);
     skyDome.position.copy(gameCamera.position);
 }
