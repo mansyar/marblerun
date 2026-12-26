@@ -94,6 +94,18 @@ function loadWorld(id: string): LoadedWorld {
 let activeId = "";
 let activeCollider: Collider | undefined = undefined;
 
+/** Removes active course world collider and hides all baked worlds (used by Endless/Daily). */
+export function hideAllCourseWorlds(): void {
+    if (activeCollider !== undefined) {
+        world.removeCollider(activeCollider, false);
+        activeCollider = undefined;
+    }
+    for (const entry of loaded.values()) {
+        entry.root.visible = false;
+    }
+    activeId = "";
+}
+
 /** Activates the baked visual mesh and Rapier trimesh collider for the chosen course. */
 export function activateCourseWorld(id: string): void {
     if (id === activeId && activeCollider !== undefined) {

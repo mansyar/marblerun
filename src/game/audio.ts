@@ -97,6 +97,9 @@ let springClip: AudioBuffer | undefined = undefined;
 let bonkClip: AudioBuffer | undefined = undefined;
 let ringClip: AudioBuffer | undefined = undefined;
 let smashClip: AudioBuffer | undefined = undefined;
+let slamClip: AudioBuffer | undefined = undefined;
+let flowClip: AudioBuffer | undefined = undefined;
+let achievementClip: AudioBuffer | undefined = undefined;
 let morphGlassClip: AudioBuffer | undefined = undefined;
 let morphLeadClip: AudioBuffer | undefined = undefined;
 let morphBubbleClip: AudioBuffer | undefined = undefined;
@@ -104,9 +107,14 @@ const starClips: AudioBuffer[] = [];
 const fanfareClips: AudioBuffer[] = [];
 const MEDAL_ORDER: MedalKind[] = ["platinum", "gold", "silver", "bronze", "none"];
 
+export type MusicTheme = "day" | "twilight" | "frost" | "night" | "storm" | "wind";
+
 let rumbleClip: AudioBuffer | undefined = undefined;
 let airClip: AudioBuffer | undefined = undefined;
 let musicClip: AudioBuffer | undefined = undefined;
+let activeTheme: MusicTheme = "day";
+let themeGen = 0;
+const musicCache = new Map<MusicTheme, AudioBuffer>();
 
 let rumbleAudio: Audio | undefined = undefined;
 let airAudio: Audio | undefined = undefined;
@@ -199,36 +207,203 @@ async function makeHarmonicLoop(
 
 type MusicNote = { at: number; freq: number; gain: number };
 
-/** A dreamy 4-bar sky pad in D major with a sparse bell melody. Built in chunks. */
-async function makeMusic(pieces: number): Promise<AudioBuffer> {
+type ThemeSpec = {
+    bar: number;
+    chords: number[][];
+    melody: MusicNote[];
+    harm2: number;
+    decay: number;
+    subGain: number;
+};
+
+function getThemeSpec(theme: MusicTheme): ThemeSpec {
+    switch (theme) {
+        case "twilight":
+            return {
+                bar: 2.8,
+                chords: [
+                    [123.47, 185.0, 246.94, 329.63],
+                    [98.0, 146.83, 220.0, 293.66],
+                    [110.0, 164.81, 246.94, 329.63],
+                    [92.5, 138.59, 185.0, 277.18],
+                ],
+                melody: [
+                    { at: 0.0, freq: 659.25, gain: 0.09 },
+                    { at: 1.4, freq: 739.99, gain: 0.09 },
+                    { at: 2.8 + 0.7, freq: 587.33, gain: 0.095 },
+                    { at: 2.8 + 2.1, freq: 659.25, gain: 0.08 },
+                    { at: 5.6 + 0.0, freq: 880.0, gain: 0.085 },
+                    { at: 5.6 + 1.4, freq: 739.99, gain: 0.085 },
+                    { at: 8.4 + 0.7, freq: 554.37, gain: 0.09 },
+                    { at: 8.4 + 2.1, freq: 493.88, gain: 0.08 },
+                ],
+                harm2: 0.22,
+                decay: 0.7,
+                subGain: 0.13,
+            };
+        case "frost":
+            return {
+                bar: 2.4,
+                chords: [
+                    [185.0, 277.18, 369.99, 440.0],
+                    [146.83, 220.0, 293.66, 369.99],
+                    [164.81, 246.94, 329.63, 415.3],
+                    [138.59, 207.65, 277.18, 329.63],
+                ],
+                melody: [
+                    { at: 0.0, freq: 1108.73, gain: 0.085 },
+                    { at: 0.6, freq: 1318.51, gain: 0.08 },
+                    { at: 1.2, freq: 1479.98, gain: 0.09 },
+                    { at: 1.8, freq: 1318.51, gain: 0.07 },
+                    { at: 2.4, freq: 1174.66, gain: 0.085 },
+                    { at: 3.0, freq: 987.77, gain: 0.08 },
+                    { at: 3.6, freq: 1108.73, gain: 0.085 },
+                    { at: 4.8, freq: 1318.51, gain: 0.09 },
+                    { at: 5.4, freq: 1479.98, gain: 0.08 },
+                    { at: 6.0, freq: 1661.22, gain: 0.085 },
+                    { at: 7.2, freq: 1318.51, gain: 0.085 },
+                    { at: 7.8, freq: 1108.73, gain: 0.075 },
+                    { at: 8.4, freq: 987.77, gain: 0.07 },
+                ],
+                harm2: 0.16,
+                decay: 0.55,
+                subGain: 0.08,
+            };
+        case "night":
+            return {
+                bar: 3.1,
+                chords: [
+                    [130.81, 196.0, 261.63, 329.63],
+                    [110.0, 164.81, 220.0, 293.66],
+                    [146.83, 220.0, 293.66, 349.23],
+                    [98.0, 146.83, 220.0, 261.63],
+                ],
+                melody: [
+                    { at: 0.0, freq: 523.25, gain: 0.095 },
+                    { at: 1.55, freq: 659.25, gain: 0.09 },
+                    { at: 3.1 + 0.5, freq: 587.33, gain: 0.09 },
+                    { at: 3.1 + 2.0, freq: 783.99, gain: 0.085 },
+                    { at: 6.2 + 0.2, freq: 698.46, gain: 0.09 },
+                    { at: 6.2 + 1.8, freq: 659.25, gain: 0.085 },
+                    { at: 9.3 + 0.6, freq: 523.25, gain: 0.095 },
+                    { at: 9.3 + 2.1, freq: 392.0, gain: 0.08 },
+                ],
+                harm2: 0.2,
+                decay: 0.85,
+                subGain: 0.14,
+            };
+        case "storm":
+            return {
+                bar: 2.6,
+                chords: [
+                    [110.0, 164.81, 220.0, 261.63],
+                    [87.31, 130.81, 174.61, 220.0],
+                    [98.0, 146.83, 196.0, 246.94],
+                    [82.41, 123.47, 164.81, 207.65],
+                ],
+                melody: [
+                    { at: 0.0, freq: 659.25, gain: 0.08 },
+                    { at: 1.3, freq: 523.25, gain: 0.085 },
+                    { at: 2.6 + 0.65, freq: 587.33, gain: 0.08 },
+                    { at: 2.6 + 1.95, freq: 523.25, gain: 0.08 },
+                    { at: 5.2 + 0.0, freq: 783.99, gain: 0.09 },
+                    { at: 5.2 + 1.3, freq: 659.25, gain: 0.08 },
+                    { at: 7.8 + 0.65, freq: 493.88, gain: 0.085 },
+                    { at: 7.8 + 1.95, freq: 440.0, gain: 0.075 },
+                ],
+                harm2: 0.34,
+                decay: 0.45,
+                subGain: 0.16,
+            };
+        case "wind":
+            return {
+                bar: 2.32,
+                chords: [
+                    [164.81, 246.94, 329.63, 415.3],
+                    [146.83, 220.0, 293.66, 369.99],
+                    [130.81, 196.0, 261.63, 329.63],
+                    [146.83, 220.0, 293.66, 369.99],
+                ],
+                melody: [
+                    { at: 0.0, freq: 987.77, gain: 0.095 },
+                    { at: 0.58, freq: 1174.66, gain: 0.09 },
+                    { at: 1.16, freq: 1318.51, gain: 0.1 },
+                    { at: 1.74, freq: 1174.66, gain: 0.08 },
+                    { at: 2.32, freq: 880.0, gain: 0.09 },
+                    { at: 2.9, freq: 1108.73, gain: 0.085 },
+                    { at: 3.48, freq: 1318.51, gain: 0.095 },
+                    { at: 4.64, freq: 783.99, gain: 0.095 },
+                    { at: 5.22, freq: 987.77, gain: 0.09 },
+                    { at: 5.8, freq: 1174.66, gain: 0.1 },
+                    { at: 6.38, freq: 1318.51, gain: 0.09 },
+                    { at: 6.96, freq: 1108.73, gain: 0.09 },
+                    { at: 7.54, freq: 987.77, gain: 0.085 },
+                    { at: 8.12, freq: 880.0, gain: 0.08 },
+                ],
+                harm2: 0.2,
+                decay: 0.48,
+                subGain: 0.1,
+            };
+        default:
+            return {
+                bar: 2.56,
+                chords: [
+                    [146.83, 220.0, 293.66, 369.99],
+                    [123.47, 185.0, 246.94, 293.66],
+                    [98.0, 146.83, 196.0, 246.94],
+                    [110.0, 164.81, 220.0, 277.18],
+                ],
+                melody: [
+                    { at: 0.0, freq: 880.0, gain: 0.11 },
+                    { at: 0.64, freq: 739.99, gain: 0.1 },
+                    { at: 1.28, freq: 587.33, gain: 0.1 },
+                    { at: 1.92, freq: 659.25, gain: 0.09 },
+                    { at: 2.56 + 0.32, freq: 739.99, gain: 0.1 },
+                    { at: 2.56 + 0.96, freq: 987.77, gain: 0.11 },
+                    { at: 2.56 + 1.6, freq: 880.0, gain: 0.09 },
+                    { at: 5.12, freq: 783.99, gain: 0.1 },
+                    { at: 5.12 + 0.64, freq: 987.77, gain: 0.1 },
+                    { at: 5.12 + 1.28, freq: 1174.66, gain: 0.105 },
+                    { at: 5.12 + 1.92, freq: 987.77, gain: 0.09 },
+                    { at: 7.68 + 0.32, freq: 880.0, gain: 0.1 },
+                    { at: 7.68 + 0.96, freq: 659.25, gain: 0.09 },
+                    { at: 7.68 + 1.6, freq: 587.33, gain: 0.09 },
+                ],
+                harm2: 0.26,
+                decay: 0.42,
+                subGain: 0.11,
+            };
+    }
+}
+
+export function themeForCourse(courseId: string): MusicTheme {
+    switch (courseId) {
+        case "cloudbreak":
+            return "twilight";
+        case "frostpeak":
+            return "frost";
+        case "lantern":
+            return "night";
+        case "stormfront":
+            return "storm";
+        case "windworks":
+            return "wind";
+        default:
+            return "day";
+    }
+}
+
+/** Synthesises a 4-bar sky pad + bell melody for a course theme in async chunks. */
+async function makeMusic(pieces: number, theme: MusicTheme): Promise<AudioBuffer> {
+    const spec = getThemeSpec(theme);
     const rate = 8000;
-    const bar = 2.56;
-    const bars = 4;
+    const bar = spec.bar;
+    const chords = spec.chords;
+    const melody = spec.melody;
+    const bars = chords.length;
     const period = bar * bars;
     const length = Math.floor(period * rate);
     const buffer = new AudioBuffer({ length, numberOfChannels: 2, sampleRate: rate });
-    const chords: number[][] = [
-        [146.83, 220.0, 293.66, 369.99],
-        [123.47, 185.0, 246.94, 293.66],
-        [98.0, 146.83, 196.0, 246.94],
-        [110.0, 164.81, 220.0, 277.18],
-    ];
-    const melody: MusicNote[] = [
-        { at: 0.0, freq: 880.0, gain: 0.11 },
-        { at: 0.64, freq: 739.99, gain: 0.1 },
-        { at: 1.28, freq: 587.33, gain: 0.1 },
-        { at: 1.92, freq: 659.25, gain: 0.09 },
-        { at: bar + 0.32, freq: 739.99, gain: 0.1 },
-        { at: bar + 0.96, freq: 987.77, gain: 0.11 },
-        { at: bar + 1.6, freq: 880.0, gain: 0.09 },
-        { at: bar * 2 + 0.0, freq: 783.99, gain: 0.1 },
-        { at: bar * 2 + 0.64, freq: 987.77, gain: 0.1 },
-        { at: bar * 2 + 1.28, freq: 1174.66, gain: 0.105 },
-        { at: bar * 2 + 1.92, freq: 987.77, gain: 0.09 },
-        { at: bar * 3 + 0.32, freq: 880.0, gain: 0.1 },
-        { at: bar * 3 + 0.96, freq: 659.25, gain: 0.09 },
-        { at: bar * 3 + 1.6, freq: 587.33, gain: 0.09 },
-    ];
     for (let ch = 0; ch < 2; ch += 1) {
         const data = buffer.getChannelData(ch);
         const detune = ch === 0 ? 0.9985 : 1.0015;
@@ -252,25 +427,21 @@ async function makeMusic(pieces: number): Promise<AudioBuffer> {
                 let v = 0;
                 for (let n = 0; n < chord.length; n += 1) {
                     const f = (chord[n] ?? 220) * detune;
-                    const w = Math.sin(TAU * f * t) + 0.26 * Math.sin(TAU * f * 2 * t + 0.7);
+                    const w = Math.sin(TAU * f * t) + spec.harm2 * Math.sin(TAU * f * 2 * t + 0.7);
                     v += w * (n === 0 ? 0.2 : 0.145);
                 }
                 v *= padEnv * 0.5;
                 const root = chord[0] ?? 146.83;
-                v += Math.sin(TAU * root * 0.5 * t) * 0.11 * padEnv;
+                v += Math.sin(TAU * root * 0.5 * t) * spec.subGain * padEnv;
                 for (let m = 0; m < melody.length; m += 1) {
                     const nt = melody[m];
                     if (nt === undefined) {
                         continue;
                     }
-                    let dt = local - nt.at;
-                    if (dt < 0) {
-                        dt += 0.12;
-                        continue;
-                    }
-                    if (dt < 1.5) {
+                    const dt = local - nt.at;
+                    if (dt >= 0 && dt < 1.5) {
                         const pan = m % 2 === 0 ? myPan : 1 - myPan;
-                        const e = dt < STEP ? dt / STEP : Math.exp(-(dt - STEP) / 0.42);
+                        const e = dt < STEP ? dt / STEP : Math.exp(-(dt - STEP) / spec.decay);
                         const bell = Math.sin(TAU * nt.freq * dt) + 0.38 * Math.sin(TAU * nt.freq * 2 * dt);
                         v += bell * e * nt.gain * pan * 1.5;
                     }
@@ -281,6 +452,36 @@ async function makeMusic(pieces: number): Promise<AudioBuffer> {
         }
     }
     return buffer;
+}
+
+export function setMusicTheme(theme: MusicTheme): void {
+    if (theme === activeTheme) {
+        return;
+    }
+    activeTheme = theme;
+    themeGen += 1;
+    const gen = themeGen;
+    const cached = musicCache.get(theme);
+    if (cached !== undefined) {
+        musicClip = cached;
+        if (musicAudio !== undefined) {
+            musicAudio.stop();
+            musicAudio.setBuffer(cached).setLoop(true).setVolume(muted ? 0 : musicVolume).play();
+        }
+        return;
+    }
+    task.spawn(async (): Promise<void> => {
+        const built = await makeMusic(6, theme);
+        musicCache.set(theme, built);
+        if (gen !== themeGen) {
+            return;
+        }
+        musicClip = built;
+        if (musicAudio !== undefined) {
+            musicAudio.stop();
+            musicAudio.setBuffer(built).setLoop(true).setVolume(muted ? 0 : musicVolume).play();
+        }
+    });
 }
 
 // --- Async initialisation ---------------------------------------------------
@@ -347,6 +548,18 @@ async function buildAudio(): Promise<void> {
         note(t, 0.04, 1960, 0.14, 0, 0.22) +
         note(t, 0.08, 2480, 0.12, 0, 0.16),
     );
+    slamClip = makeBuffer(0.34, RATE, 1, (t: number) =>
+        sweep(t, 0, 0.16, 190, 44, 0.72, 0) + noise(t, 0, 0.1, 0.34, 3) + note(t, 0.015, 420, 0.12, 2, 0.18),
+    );
+    flowClip = makeBuffer(0.26, RATE, 1, (t: number) =>
+        note(t, 0, 1046.5, 0.085, 3, 0.24) + note(t, 0.045, 1396.91, 0.11, 0, 0.2),
+    );
+    achievementClip = makeBuffer(0.9, RATE, 1, (t: number) =>
+        note(t, 0, 783.99, 0.24, 3, 0.26) +
+        note(t, 0.08, 987.77, 0.24, 3, 0.26) +
+        note(t, 0.16, 1174.66, 0.28, 3, 0.28) +
+        note(t, 0.26, 1567.98, 0.45, 0, 0.24),
+    );
     morphGlassClip = makeBuffer(0.2, RATE, 1, (t: number) =>
         note(t, 0, 987.77, 0.09, 3, 0.28) + note(t, 0.03, 1318.51, 0.11, 0, 0.22),
     );
@@ -365,8 +578,13 @@ async function buildAudio(): Promise<void> {
     rumbleClip = await makeHarmonicLoop(0.8, 8000, 44, 18, 7.5, 1, 0, 3);
     airClip = await makeHarmonicLoop(1.6, 8000, 34, 110, 38, 1, 0.3, 3);
     ensureLoops();
-    musicClip = await makeMusic(6);
-    ensureLoops();
+    const initialTheme = activeTheme;
+    const initialMusic = await makeMusic(6, initialTheme);
+    musicCache.set(initialTheme, initialMusic);
+    if (activeTheme === initialTheme) {
+        musicClip = initialMusic;
+        ensureLoops();
+    }
     console.log("audio: synthesis complete");
 }
 
@@ -460,6 +678,18 @@ export function ring(): void {
 
 export function smash(): void {
     playClip(smashClip, 0.72, 0.95 + Math.random() * 0.1);
+}
+
+export function slam(): void {
+    playClip(slamClip, 0.68, 0.95 + Math.random() * 0.08);
+}
+
+export function flowChime(combo: number): void {
+    playClip(flowClip, 0.44, 0.92 + Math.min(5, Math.max(1, combo)) * 0.11);
+}
+
+export function achievement(): void {
+    playClip(achievementClip, 0.62);
 }
 
 export function morph(form: "glass" | "lead" | "bubble"): void {

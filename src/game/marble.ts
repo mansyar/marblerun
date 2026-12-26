@@ -3,7 +3,7 @@ import { scene, storage } from "clay";
 import { Collider, ColliderDesc, RigidBody, RigidBodyDesc, world } from "clay/physics";
 import * as s from "clay/modeling";
 import { MARBLE_FRICTION, MARBLE_MASS, MARBLE_RADIUS, MARBLE_RESTITUTION } from "../settings";
-import { currentCourse, sampleAt, trackPoint } from "../track/course";
+import { CenterSample, currentCourse, sampleAt, trackPoint } from "../track/course";
 import { SUN_DIRECTION } from "../world/environment";
 import { getMorphProfile, MorphForm } from "./morph";
 import marbleVert from "./marble.vert.glsl";
@@ -238,8 +238,13 @@ const IDENTITY = new Quaternion();
 const tmpVel = new Vector3();
 
 /** Teleports the marble to arc length s, resting on the flume floor with an optional forward push. */
-export function placeMarble(s: number, forwardSpeed: number, lift: number = R + 0.05): void {
-    const c = currentCourse();
+export function placeMarble(
+    s: number,
+    forwardSpeed: number,
+    lift: number = R + 0.05,
+    courseOverride?: { samples: CenterSample[] },
+): void {
+    const c = courseOverride ?? currentCourse();
     const p = trackPoint(c, s, 0, lift);
     const sm = sampleAt(c, s);
     const flat = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
@@ -251,8 +256,8 @@ export function placeMarble(s: number, forwardSpeed: number, lift: number = R + 
 }
 
 /** Holds the marble parked on a spot (title and countdown). Returns its position. */
-export function holdMarble(s: number, out: Vector3): Vector3 {
-    const p = trackPoint(currentCourse(), s, 0, R + 0.05);
+export function holdMarble(s: number, out: Vector3, courseOverride?: { samples: CenterSample[] }): Vector3 {
+    const p = trackPoint(courseOverride ?? currentCourse(), s, 0, R + 0.05);
     marbleBody.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
     marbleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
     marbleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);

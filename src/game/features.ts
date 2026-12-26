@@ -303,8 +303,8 @@ type PlatformVisual = {
 };
 const platformVisuals: PlatformVisual[] = [];
 
-/** Clears and rebuilds every star, chevron, gate and obstacle for the active course. */
-export function rebuildCourseFeatures(): void {
+/** Removes all active course props and kinematic platform bodies (used by Endless/Daily). */
+export function clearCourseFeatures(): void {
     for (const pl of platformVisuals) {
         world.removeRigidBody(pl.body);
     }
@@ -323,6 +323,11 @@ export function rebuildCourseFeatures(): void {
     smashWallVisuals.length = 0;
     updraftVisuals.length = 0;
     windRibbonVisuals.length = 0;
+}
+
+/** Clears and rebuilds every star, chevron, gate and obstacle for the active course. */
+export function rebuildCourseFeatures(): void {
+    clearCourseFeatures();
 
     const c = currentCourse();
 
@@ -832,6 +837,28 @@ export function resetSmashWalls(): void {
 
 export function morphBurstFx(x: number, y: number, z: number): void {
     burstAt(puffBurst, x, y, z, 14);
+}
+
+export function burstStarAt(x: number, y: number, z: number): void {
+    burstAt(starBurst, x, y, z, 22);
+}
+
+export function burstBumperAt(x: number, y: number, z: number): void {
+    burstAt(bumperBurst, x, y, z, 14);
+}
+
+export function burstRingAt(x: number, y: number, z: number): void {
+    burstAt(boostBurst, x, y, z, 22);
+    burstAt(starBurst, x, y, z, 12);
+}
+
+export function burstSmashAt(x: number, y: number, z: number): void {
+    burstAt(boostBurst, x, y, z, 28);
+    burstAt(starBurst, x, y, z, 12);
+}
+
+export function burstCheckpointAt(x: number, y: number, z: number): void {
+    burstAt(starBurst, x, y, z, 14);
 }
 
 export function hitSweeperFx(x: number, y: number, z: number): void {

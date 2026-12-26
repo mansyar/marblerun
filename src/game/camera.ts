@@ -1,7 +1,7 @@
 import { MathUtils, PerspectiveCamera, Vector3 } from "three";
 import { renderer, scene } from "clay";
 import { Ball, QueryFilterFlags, world } from "clay/physics";
-import { currentCourse, sampleAt, flatForwardAt, flatRightAt } from "../track/course";
+import { CenterSample, currentCourse, sampleAt, flatForwardAt, flatRightAt } from "../track/course";
 import { marbleCollider } from "./marble";
 
 export type CameraMode = "title" | "chase" | "finish";
@@ -63,15 +63,24 @@ export function snapCamera(): void {
 /**
  * Updates the camera. low is 0..1 when the marble is in a section with a low ceiling (the spiral).
  */
-export function updateCamera(dt: number, marble: Vector3, s: number, speed: number, steer: number, low: number): void {
+export function updateCamera(
+    dt: number,
+    marble: Vector3,
+    s: number,
+    speed: number,
+    steer: number,
+    low: number,
+    courseOverride?: { samples: CenterSample[]; startS: number },
+): void {
+    const c = courseOverride ?? currentCourse();
+    const baseStart = courseOverride !== undefined ? courseOverride.startS : currentCourse().startS;
     if (mode === "title") {
         // Gentle sway around the hero angle so the whole course stays framed behind the title.
-        const c = currentCourse();
         orbitTime += dt;
         orbitAngle = 2.15 + 0.32 * Math.sin(orbitTime * 0.24);
-        const sm = sampleAt(c, c.startS + 1.5);
+        const sm = sampleAt(c, baseStart + 1.5);
         orbitCenter.set(sm.x, sm.y + 0.5, sm.z);
-        flatForwardAt(c, c.startS + 3.0, FWD);
+        flatForwardAt(c, baseStart + 3.0, FWD);
         const radius = 6.6;
         DES_POS.set(orbitCenter.x + Math.cos(orbitAngle) * radius, orbitCenter.y + 2.0, orbitCenter.z + Math.sin(orbitAngle) * radius);
         DES_LOOK.copy(orbitCenter).addScaledVector(FWD, 2.4);
@@ -83,7 +92,6 @@ export function updateCamera(dt: number, marble: Vector3, s: number, speed: numb
         fov = MathUtils.damp(fov, 50, 3, dt);
         roll = MathUtils.damp(roll, 0, 5, dt);
     } else {
-        const c = currentCourse();
         const finishView = mode === "finish";
         flatForwardAt(c, s, FWD);
         flatRightAt(c, s, RIGHT);

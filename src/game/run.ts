@@ -2,7 +2,7 @@ import { MathUtils, Vector3 } from "three";
 import { storage } from "clay";
 import { QueryFilterFlags, world } from "clay/physics";
 import { COURSES, currentCourse, setCourse, sampleAt, flatForwardAt, flatRightAt, COURSE_STEP } from "../track/course";
-import { activateCourseWorld } from "../world/world";
+import { activateCourseWorld, hideAllCourseWorlds } from "../world/world";
 import { applyCourseMood, skyDome } from "../world/environment";
 import { applyLandmarkMood } from "../world/landmarks";
 import {
@@ -20,9 +20,29 @@ import {
     STEER_DAMPING,
 } from "../settings";
 import { game, BestRecord, MedalKind } from "./state";
-import { pollInput, drive } from "./input";
-import { getMarbleMorph, marbleBody, marbleCollider, marblePosition, marbleRoot, placeMarble, holdMarble, setMarbleMorph, setMarbleSkin, syncMarbleSun, tickMarbleScale } from "./marble";
+import { pollInput, drive, setMirrorInput } from "./input";
+import { getMarbleMorph, getMarbleSkin, marbleBody, marbleCollider, marblePosition, marbleRoot, placeMarble, holdMarble, setMarbleMorph, setMarbleSkin, syncMarbleSun, tickMarbleScale } from "./marble";
 import { getMorphProfile, MorphForm, nextMorphForm } from "./morph";
+import { bestKey, GameMode } from "./modes";
+import { getProgressStats, isSkinUnlocked, medalForTime, setActiveTrail } from "./progression";
+import { checkProgressAchievements, onAchievementUnlocked, unlockAchievement } from "./achievements";
+import { dailyCourseId, getDailyBest, getDailyDateKey, getDailyStreak, getDailyThemeId, recordDailyCompletion } from "./daily";
+import { addFlowEvent, consumeCleanSwap, getFlowSnapshot, noteFlowMorph, resetFlow, saveFlowBest, tickIceDriftFlow, updateFlow } from "./flow";
+import {
+    checkEndlessMorphProps,
+    checkEndlessPickups,
+    clearEndless,
+    dailyCheckpoints,
+    dailyFinishS,
+    endlessCourse,
+    initDaily,
+    initEndless,
+    markDailyCheckpoint,
+    queryEndlessSurface,
+    resetDailyFeatures,
+    resetEndlessMorphProps,
+    updateEndless,
+} from "./endless";
 import { addCameraShake, addFovKick, gameCamera, setCameraMode, updateCamera, snapCamera } from "./camera";
 import * as hud from "../ui/hud";
 import * as sfx from "./audio";
@@ -39,37 +59,60 @@ const POS = new Vector3();
 const VEL = new Vector3();
 const TMP_PAD = new Vector3();
 
-function bestKeyFor(courseId: string): string {
-    return `${courseId}.best.v1`;
+let activeMode: GameMode = "classic";
+const ENDLESS_BEST_KEY = "skyrail.endless.best.v1";
+let endlessBestDist = Math.max(0, storage.get<number>(ENDLESS_BEST_KEY, 0));
+let endlessMoodIdx = -1;
+let activeDailyDateKey = getDailyDateKey();
+let activeDailyThemeId = "skyrail";
+let activeDailyStarsTotal = 5;
+let starBlockCooldown = 0;
+
+function readBestFor(courseId: string, mode: GameMode = activeMode): BestRecord {
+    const stored = storage.get<BestRecord>(bestKey(courseId, mode), { time: 0, stars: 0 });
+    return { time: Number(stored.time) || 0, stars: Number(stored.stars) || 0 };
 }
 
-function readBestFor(courseId: string): BestRecord {
-    const stored = storage.get<BestRecord>(bestKeyFor(courseId), { time: 0, stars: 0 });
-    return { time: stored.time, stars: stored.stars };
+function writeEndlessBest(dist: number): void {
+    endlessBestDist = dist;
+    storage.set<number>(ENDLESS_BEST_KEY, dist);
 }
 
-function medalForTime(courseId: string, time: number): MedalKind {
-    if (time <= 0) {
-        return "none";
-    }
-    const c = COURSES.find((item) => item.id === courseId) ?? currentCourse();
-    if (time <= c.medal.platinum) {
-        return "platinum";
-    }
-    if (time <= c.medal.gold) {
-        return "gold";
-    }
-    if (time <= c.medal.silver) {
-        return "silver";
-    }
-    if (time <= c.medal.bronze) {
-        return "bronze";
-    }
-    return "none";
+function applyModeEffects(): void {
+    setMirrorInput(activeMode === "mirror");
 }
 
-let best: BestRecord = readBestFor(currentCourse().id);
-ghost.loadGhost(currentCourse().id);
+function applyDailyEnvironment(dateKey: string): void {
+    activeDailyDateKey = dateKey;
+    activeDailyThemeId = getDailyThemeId(dateKey);
+    const themeCourse = COURSES.find((item) => item.id === activeDailyThemeId) ?? COURSES[0]!;
+    applyCourseMood(themeCourse.mood);
+    applyLandmarkMood(themeCourse.mood);
+    sfx.setMusicTheme(sfx.themeForCourse(themeCourse.id));
+    syncMarbleSun();
+}
+
+function triggerFlowReward(points: number, label: string, bumpCombo: boolean = true, withChime: boolean = false): void {
+    const res = addFlowEvent(points, label, bumpCombo);
+    if (res.combo >= 5) {
+        unlockAchievement("flow_x5");
+    }
+    if (withChime) {
+        sfx.flowChime(res.combo);
+    }
+}
+
+if (!isSkinUnlocked(getMarbleSkin(), getProgressStats()).unlocked) {
+    setMarbleSkin("cobalt");
+}
+onAchievementUnlocked((def) => {
+    sfx.achievement();
+    hud.toast(`TROPHY: ${def.title.toUpperCase()}`, "good");
+});
+sfx.setMusicTheme(sfx.themeForCourse(currentCourse().id));
+
+let best: BestRecord = readBestFor(currentCourse().id, activeMode);
+ghost.loadGhost(currentCourse().id, activeMode);
 game.courseId = currentCourse().id;
 game.courseTitle = currentCourse().title;
 game.starsTotal = currentCourse().stars.length;
@@ -81,12 +124,14 @@ let checkpointIdx = 0;
 let countdownT = 0;
 let countdownNumber = 0;
 let grounded = true;
+let onIceNow = false;
 let airTime = 0;
 let jumpBuffer = 0;
 let padLatch = -1;
 let jumpPadLatch = -1;
 let boostFlash = 0;
 let landedImpact = 0;
+let landedAirTime = 0;
 let respawnGrace = 0;
 let finishHold = 0;
 let steerSmooth = 0;
@@ -104,6 +149,8 @@ let runPhaseTime = 0;
 let lastRunTime = 0;
 let bumperCooldown: number[] = currentCourse().bumpers.map(() => 0);
 let sweeperCooldown: number[] = currentCourse().sweepers.map(() => 0);
+let bumperNearMissCd: number[] = currentCourse().bumpers.map(() => 0);
+let sweeperNearMissCd: number[] = currentCourse().sweepers.map(() => 0);
 let ringUsed: boolean[] = currentCourse().boostRings.map(() => false);
 let smashBroken: boolean[] = currentCourse().smashWalls.map(() => false);
 let pausedPos = new Vector3();
@@ -152,7 +199,7 @@ export function toggleMute(): void {
 
 function writeBest(record: BestRecord): void {
     best = { time: record.time, stars: record.stars };
-    storage.set<BestRecord>(bestKeyFor(currentCourse().id), record);
+    storage.set<BestRecord>(bestKey(currentCourse().id, activeMode), record);
 }
 
 function snapshotBest(): void {
@@ -171,6 +218,7 @@ function applyMorph(form: MorphForm, silent: boolean = false): void {
         return;
     }
     morphCooldown = 0.22;
+    noteFlowMorph(form);
     marblePosition(POS);
     fx.morphBurstFx(POS.x, POS.y, POS.z);
     sfx.morph(form);
@@ -183,14 +231,18 @@ export function selectCourse(id: string): void {
     activateCourseWorld(c.id);
     applyCourseMood(c.mood);
     applyLandmarkMood(c.mood);
+    sfx.setMusicTheme(sfx.themeForCourse(c.id));
     syncMarbleSun();
     fx.rebuildCourseFeatures();
     bumperCooldown = c.bumpers.map(() => 0);
     sweeperCooldown = c.sweepers.map(() => 0);
+    bumperNearMissCd = c.bumpers.map(() => 0);
+    sweeperNearMissCd = c.sweepers.map(() => 0);
     ringUsed = c.boostRings.map(() => false);
     smashBroken = c.smashWalls.map(() => false);
-    best = readBestFor(c.id);
-    ghost.loadGhost(c.id);
+    best = readBestFor(c.id, activeMode);
+    ghost.loadGhost(c.id, activeMode);
+    applyModeEffects();
     game.courseId = c.id;
     game.courseTitle = c.title;
     game.starsTotal = c.stars.length;
@@ -212,17 +264,16 @@ export function nextCourse(): void {
     beginCountdown();
 }
 
-function sampleIndexFor(s: number): number {
-    const samples = currentCourse().samples;
-    const idx = Math.round((s - samples[0]!.s) / COURSE_STEP);
-    return Math.max(0, Math.min(samples.length - 1, idx));
-}
-
 function updateProgress(pos: Vector3): void {
-    const c = currentCourse();
-    const samples = c.samples;
+    const isProc = activeMode === "endless" || activeMode === "daily";
+    const samples = isProc ? endlessCourse.samples : currentCourse().samples;
+    const maxLen = isProc ? endlessCourse.length : currentCourse().length;
+    if (samples.length === 0) {
+        return;
+    }
     const last = samples.length - 1;
-    const center = sampleIndexFor(progressS);
+    const rawIdx = Math.round((progressS - samples[0]!.s) / COURSE_STEP);
+    const center = Math.max(0, Math.min(last, rawIdx));
     let bestI = center;
     let bestD = Infinity;
     const lo = Math.max(0, center - 56);
@@ -255,18 +306,26 @@ function updateProgress(pos: Vector3): void {
     const sm = samples[bestI]!;
     const fl = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
     const ds = ((pos.x - sm.x) * sm.tx + (pos.z - sm.z) * sm.tz) / fl;
-    progressS = Math.max(0, Math.min(c.length, sm.s + MathUtils.clamp(ds, -COURSE_STEP, COURSE_STEP)));
+    progressS = Math.max(0, Math.min(maxLen, sm.s + MathUtils.clamp(ds, -COURSE_STEP, COURSE_STEP)));
 }
 
 function respawnPoint(): number {
+    if (activeMode === "daily") {
+        if (checkpointIdx === 0) {
+            return 1.2;
+        }
+        const cp = dailyCheckpoints[checkpointIdx - 1];
+        return cp !== undefined ? cp.s : 1.2;
+    }
     const c = currentCourse();
     return checkpointIdx === 0 ? c.startS : c.checkpoints[checkpointIdx - 1]!.s;
 }
 
 function doRespawn(fell: boolean): void {
+    const isDaily = activeMode === "daily";
     const s = respawnPoint();
     progressS = s;
-    placeMarble(s, 1.7, MARBLE_RADIUS + 0.07);
+    placeMarble(s, 1.7, MARBLE_RADIUS + 0.07, isDaily ? endlessCourse : undefined);
     snapCamera();
     respawnGrace = 0.35;
     hitstopT = 0;
@@ -280,25 +339,42 @@ function doRespawn(fell: boolean): void {
     for (let i = 0; i < smashBroken.length; i += 1) {
         smashBroken[i] = false;
     }
-    fx.resetBoostRings();
-    fx.resetSmashWalls();
+    if (isDaily) {
+        resetEndlessMorphProps();
+    } else {
+        fx.resetBoostRings();
+        fx.resetSmashWalls();
+    }
     applyMorph("glass", true);
     if (fell) {
         game.falls += 1;
         sfx.fall();
-        fx.respawnFx(s);
+        if (!isDaily) {
+            fx.respawnFx(s);
+        }
         hud.flashVeil();
         hud.toast("FELL — BACK TO CHECKPOINT", "warn");
     } else {
         sfx.respawn();
-        fx.respawnFx(s);
+        if (!isDaily) {
+            fx.respawnFx(s);
+        }
     }
 }
 
 function beginCountdown(): void {
+    const c = currentCourse();
+    const isEndless = activeMode === "endless";
+    const isDaily = activeMode === "daily";
+    const isProc = isEndless || isDaily;
+    if (isDaily) {
+        activeDailyDateKey = getDailyDateKey();
+    }
+    const dBest = isDaily ? getDailyBest(activeDailyDateKey) : { time: 0, stars: 0 };
     game.phase = "countdown";
     game.time = 0;
     game.stars = 0;
+    game.starsTotal = isEndless ? 0 : isDaily ? activeDailyStarsTotal : c.stars.length;
     game.falls = 0;
     game.checkpoint = 0;
     game.boosting = false;
@@ -306,12 +382,13 @@ function beginCountdown(): void {
     game.newBest = false;
     game.medal = "none";
     game.progress = 0;
-    const c = currentCourse();
+    game.bestTime = isEndless ? endlessBestDist : isDaily ? dBest.time : best.time;
+    game.bestStars = isDaily ? dBest.stars : best.stars;
     game.paused = false;
     hasPausedPose = false;
     hud.hidePause();
     checkpointIdx = 0;
-    progressS = c.startS;
+    progressS = isProc ? 1.2 : c.startS;
     countdownT = COUNTDOWN_FROM;
     countdownNumber = 0;
     padLatch = -1;
@@ -322,6 +399,12 @@ function beginCountdown(): void {
     for (let i = 0; i < sweeperCooldown.length; i += 1) {
         sweeperCooldown[i] = 0;
     }
+    for (let i = 0; i < bumperNearMissCd.length; i += 1) {
+        bumperNearMissCd[i] = 0;
+    }
+    for (let i = 0; i < sweeperNearMissCd.length; i += 1) {
+        sweeperNearMissCd[i] = 0;
+    }
     for (let i = 0; i < ringUsed.length; i += 1) {
         ringUsed[i] = false;
     }
@@ -329,9 +412,14 @@ function beginCountdown(): void {
         smashBroken[i] = false;
     }
     smashWarnCooldown = 0;
+    starBlockCooldown = 0;
+    endlessMoodIdx = -1;
+    resetFlow(isEndless ? "endless" : isDaily ? dailyCourseId(activeDailyDateKey) : c.id, activeMode);
     applyMorph("glass", true);
     boostFlash = 0;
     hitstopT = 0;
+    landedImpact = 0;
+    landedAirTime = 0;
     inUpdraftNow = false;
     updraftBlend = 0;
     jumpBuffer = 0;
@@ -341,13 +429,34 @@ function beginCountdown(): void {
     finishHold = 0;
     lowBlend = 0;
     runPhaseTime = 0;
-    snapshotBest();
-    fx.resetFeatures();
+    if (isEndless) {
+        hideAllCourseWorlds();
+        fx.clearCourseFeatures();
+        initEndless();
+        applyCourseMood(COURSES[0]!.mood);
+        applyLandmarkMood(COURSES[0]!.mood);
+        sfx.setMusicTheme("day");
+        syncMarbleSun();
+        holdMarble(1.2, POS, endlessCourse);
+    } else if (isDaily) {
+        hideAllCourseWorlds();
+        fx.clearCourseFeatures();
+        const info = initDaily(activeDailyDateKey);
+        activeDailyStarsTotal = info.starsTotal;
+        game.starsTotal = info.starsTotal;
+        applyDailyEnvironment(activeDailyDateKey);
+        resetDailyFeatures();
+        ghost.loadGhost(dailyCourseId(activeDailyDateKey), "daily");
+        holdMarble(1.2, POS, endlessCourse);
+    } else {
+        snapshotBest();
+        fx.resetFeatures();
+        holdMarble(c.startS, POS);
+    }
     ghost.hideGhost();
     hud.hideScreens();
     hud.clearToast();
     setCameraMode("chase", false);
-    holdMarble(c.startS, POS);
 }
 
 /** Start a run from the title screen. */
@@ -385,7 +494,70 @@ export function returnToTitle(): void {
     hud.showTitle();
     hud.clearToast();
     setCameraMode("title", false);
-    holdMarble(c.startS, POS);
+    if (activeMode === "endless") {
+        initEndless();
+        progressS = 1.2;
+        holdMarble(1.2, POS, endlessCourse);
+    } else if (activeMode === "daily") {
+        initDaily(activeDailyDateKey);
+        resetDailyFeatures();
+        progressS = 1.2;
+        holdMarble(1.2, POS, endlessCourse);
+    } else {
+        holdMarble(c.startS, POS);
+    }
+}
+
+function finishEndlessRun(): void {
+    const dist = Math.floor(Math.max(0, progressS - 1.2));
+    game.phase = "finished";
+    game.finalTime = dist;
+    finishHold = 0;
+    game.medal = "none";
+    game.newBest = dist > endlessBestDist;
+    if (game.newBest) {
+        writeEndlessBest(dist);
+    }
+    game.bestTime = endlessBestDist;
+    game.progress = 1;
+    saveFlowBest("endless", "endless");
+    setCameraMode("finish", false);
+    sfx.finish(game.newBest ? "gold" : "none");
+    hud.showResults();
+}
+
+function finishDailyRun(): void {
+    const dateKey = activeDailyDateKey;
+    const courseKey = dailyCourseId(dateKey);
+    game.phase = "finished";
+    game.finalTime = game.time;
+    finishHold = 0;
+    game.medal = "none";
+    marblePosition(POS);
+    const rec = recordDailyCompletion(game.finalTime, game.stars, dateKey);
+    game.newBest = rec.newBest;
+    if (rec.newBest || !ghost.hasGhost()) {
+        ghost.saveGhostBest(courseKey, POS, marbleRoot.quaternion, "daily");
+    }
+    ghost.hideGhost();
+    game.bestTime = rec.best.time;
+    game.bestStars = rec.best.stars;
+    game.progress = 1;
+    saveFlowBest(courseKey, "daily");
+    setCameraMode("finish", false);
+    sfx.finish(rec.newBest ? "gold" : "silver");
+    unlockAchievement("first_finish");
+    unlockAchievement("daily_runner");
+    if (rec.streak >= 3) {
+        unlockAchievement("streak_3");
+    }
+    if (game.falls === 0) {
+        unlockAchievement("no_fall");
+    }
+    if (game.stars >= activeDailyStarsTotal) {
+        unlockAchievement("star_collector");
+    }
+    hud.showResults();
 }
 
 function finishRun(): void {
@@ -401,14 +573,32 @@ function finishRun(): void {
     }
     if (game.newBest || !ghost.hasGhost()) {
         marblePosition(POS);
-        ghost.saveGhostBest(c.id, POS, marbleRoot.quaternion);
+        ghost.saveGhostBest(c.id, POS, marbleRoot.quaternion, activeMode);
     }
     ghost.hideGhost();
     snapshotBest();
     game.progress = 1;
+    saveFlowBest(c.id, activeMode);
     setCameraMode("finish", false);
     sfx.finish(medal);
     fx.finishFx();
+    unlockAchievement("first_finish");
+    if (game.falls === 0) {
+        unlockAchievement("no_fall");
+    }
+    if (game.stars >= c.stars.length) {
+        unlockAchievement("star_collector");
+    }
+    if (c.id === "windworks") {
+        unlockAchievement("windmaster");
+    }
+    if (activeMode === "mirror") {
+        unlockAchievement("mirror_win");
+    }
+    if (activeMode === "stars") {
+        unlockAchievement("star_attack_win");
+    }
+    checkProgressAchievements();
     hud.showResults();
 }
 
@@ -431,7 +621,62 @@ hud.hudActions.onToggleMute = () => {
 hud.hudActions.onSelectCourse = (id: string) => {
     if (game.phase === "title") {
         sfx.click();
+        if (activeMode === "endless" || activeMode === "daily") {
+            clearEndless();
+            activeMode = "classic";
+            applyModeEffects();
+        }
         selectCourse(id);
+    }
+};
+hud.hudActions.onSelectMode = (mode: GameMode) => {
+    if (game.phase === "title" && activeMode !== mode) {
+        sfx.click();
+        const wasProc = activeMode === "endless" || activeMode === "daily";
+        activeMode = mode;
+        if (mode === "endless") {
+            hideAllCourseWorlds();
+            fx.clearCourseFeatures();
+            initEndless();
+            endlessBestDist = Math.max(0, storage.get<number>(ENDLESS_BEST_KEY, 0));
+            game.bestTime = endlessBestDist;
+            game.starsTotal = 0;
+            ghost.hideGhost();
+            progressS = 1.2;
+            applyModeEffects();
+            applyCourseMood(COURSES[0]!.mood);
+            applyLandmarkMood(COURSES[0]!.mood);
+            sfx.setMusicTheme("day");
+            syncMarbleSun();
+            holdMarble(1.2, POS, endlessCourse);
+            snapCamera();
+        } else if (mode === "daily") {
+            activeDailyDateKey = getDailyDateKey();
+            hideAllCourseWorlds();
+            fx.clearCourseFeatures();
+            const info = initDaily(activeDailyDateKey);
+            activeDailyStarsTotal = info.starsTotal;
+            const dBest = getDailyBest(activeDailyDateKey);
+            game.bestTime = dBest.time;
+            game.bestStars = dBest.stars;
+            game.starsTotal = info.starsTotal;
+            ghost.loadGhost(dailyCourseId(activeDailyDateKey), "daily");
+            progressS = 1.2;
+            applyModeEffects();
+            applyDailyEnvironment(activeDailyDateKey);
+            holdMarble(1.2, POS, endlessCourse);
+            snapCamera();
+        } else {
+            if (wasProc) {
+                clearEndless();
+                selectCourse(currentCourse().id);
+            }
+            best = readBestFor(currentCourse().id, activeMode);
+            ghost.loadGhost(currentCourse().id, activeMode);
+            snapshotBest();
+            applyModeEffects();
+        }
+        hud.refreshTrackSelection();
     }
 };
 hud.hudActions.onNextCourse = () => {
@@ -440,13 +685,37 @@ hud.hudActions.onNextCourse = () => {
     }
 };
 hud.hudActions.onSelectSkin = (id: string) => {
-    if (game.phase === "title") {
-        sfx.click();
-        setMarbleSkin(id);
-        hud.refreshSkinSelection();
+    if (game.phase !== "title") {
+        return;
     }
+    const check = isSkinUnlocked(id, getProgressStats());
+    if (!check.unlocked) {
+        sfx.bonk();
+        hud.toast(`UNLOCK: ${check.reason}`, "warn");
+        return;
+    }
+    sfx.click();
+    setMarbleSkin(id);
+    hud.refreshSkinSelection();
 };
-hud.hudActions.getCourseMedal = (id: string) => medalForTime(id, readBestFor(id).time);
+hud.hudActions.onSelectTrail = (id) => {
+    if (game.phase !== "title") {
+        return;
+    }
+    const res = setActiveTrail(id);
+    if (!res.ok) {
+        sfx.bonk();
+        hud.toast(`UNLOCK: ${res.reason}`, "warn");
+        return;
+    }
+    sfx.click();
+    hud.refreshSkinSelection();
+};
+hud.hudActions.getActiveMode = () => activeMode;
+hud.hudActions.getDailyDateKey = () => activeDailyDateKey;
+hud.hudActions.getDailyStreak = () => getDailyStreak();
+hud.hudActions.getFlow = () => getFlowSnapshot();
+hud.hudActions.getCourseMedal = (id: string) => medalForTime(id, readBestFor(id, activeMode).time);
 hud.refreshTrackSelection();
 
 /** Called by Clay after each physics step. Drives the marble with forces for that step. */
@@ -474,10 +743,15 @@ export function fixedUpdate(dt: number): void {
     }
     body.resetForces(true);
 
+    const isEndless = activeMode === "endless";
+    const isDaily = activeMode === "daily";
+    const isProc = isEndless || isDaily;
+    updateFlow(dt);
     const c = currentCourse();
+    const track = isProc ? endlessCourse : c;
     const pos = marblePosition(POS);
-    flatForwardAt(c, progressS, FWD);
-    flatRightAt(c, progressS, RIGHT);
+    flatForwardAt(track, progressS, FWD);
+    flatRightAt(track, progressS, RIGHT);
 
     // Ground probe: straight down plus angled left/right rays so banking on curved walls
     // (like the half-pipe spiral) still registers true rolling contact.
@@ -523,6 +797,7 @@ export function fixedUpdate(dt: number): void {
     if (grounded) {
         if (!wasGrounded && airTime > 0.16) {
             landedImpact = Math.min(1, airTime / 0.5);
+            landedAirTime = airTime;
         }
         airTime = 0;
     } else {
@@ -568,15 +843,22 @@ export function fixedUpdate(dt: number): void {
     }
     if (grounded) {
         let onIce = false;
-        for (const iz of c.iceZones) {
-            if (progressS >= iz.s0 && progressS <= iz.s1) {
-                onIce = true;
-                break;
+        if (isProc) {
+            onIce = queryEndlessSurface(progressS).onIce;
+        } else {
+            for (const iz of c.iceZones) {
+                if (progressS >= iz.s0 && progressS <= iz.s1) {
+                    onIce = true;
+                    break;
+                }
             }
         }
+        onIceNow = onIce;
         const grip = STEER_DAMPING * (steer === 0 ? 1.35 : 1) * (onIce ? 0.22 : 1);
         fxForce -= RIGHT.x * sideSpeed * grip;
         fzForce -= RIGHT.z * sideSpeed * grip;
+    } else {
+        onIceNow = false;
     }
 
     // Slightly stronger pull on the way down so drops feel fast.
@@ -598,6 +880,137 @@ export function fixedUpdate(dt: number): void {
         airTime = COYOTE_TIME + 0.05;
         sfx.jump();
         fx.jumpFx(pos.x, pos.y, pos.z);
+    }
+
+    // --- Procedural Endless / Daily obstacles ---
+    if (isProc) {
+        const surf = queryEndlessSurface(progressS);
+        const onPad = surf.inBoost ? surf.boostId : -1;
+        if (onPad >= 0 && onPad !== padLatch && respawnGrace <= 0) {
+            const sm = sampleAt(endlessCourse, progressS);
+            const curV = body.linvel();
+            const curFlat = Math.hypot(curV.x, curV.z);
+            const dv = Math.max(0, Math.min(BOOST_IMPULSE, 12.8 - curFlat));
+            if (dv > 0) {
+                body.applyImpulse({ x: sm.tx * dv * MARBLE_MASS, y: 0, z: sm.tz * dv * MARBLE_MASS }, true);
+            }
+            const bv = body.linvel();
+            body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
+            boostFlash = 0.55;
+            sfx.boost();
+            addCameraShake(0.08);
+            addFovKick(3.2);
+            fx.boostFx();
+            triggerFlowReward(90, "BOOST");
+        }
+        padLatch = onPad;
+
+        checkEndlessPickups(
+            pos,
+            MARBLE_RADIUS,
+            () => {
+                game.stars += 1;
+                sfx.star(game.stars);
+                triggerFlowReward(120, "STAR");
+            },
+            (nx, nz, push) => {
+                body.setTranslation({ x: pos.x + nx * push, y: pos.y, z: pos.z + nz * push }, true);
+                const cv = body.linvel();
+                const vn = cv.x * nx + cv.z * nz;
+                const dv = Math.max(4.6, -vn * 1.15) * mp.bumperResist - vn;
+                body.setLinvel({ x: cv.x + nx * dv, y: Math.max(cv.y, 0.35), z: cv.z + nz * dv }, true);
+                sfx.bumper();
+                addCameraShake(0.15);
+            },
+            (rgS) => {
+                const sm = sampleAt(endlessCourse, rgS);
+                const cv = body.linvel();
+                const dv = Math.max(0, Math.min(BOOST_IMPULSE * 1.15, 14.0 - Math.hypot(cv.x, cv.z)));
+                const flatLen = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+                body.setLinvel({ x: cv.x + (sm.tx / flatLen) * dv, y: Math.max(cv.y, 1.8), z: cv.z + (sm.tz / flatLen) * dv }, true);
+                const bv = body.linvel();
+                body.setAngvel({ x: bv.z / MARBLE_RADIUS, y: 0, z: -bv.x / MARBLE_RADIUS }, true);
+                boostFlash = 0.65;
+                sfx.ring();
+                addCameraShake(0.14);
+                addFovKick(5.2);
+                hud.toast("TURBO RING", "good");
+                triggerFlowReward(200, "TURBO RING", true, true);
+                unlockAchievement("ring_master");
+            },
+        );
+
+        inUpdraftNow = false;
+        const pUpMult = activeForm === "bubble" ? 1.08 : activeForm === "glass" ? 0.24 : 0.03;
+        const pWindMult = activeForm === "bubble" ? 1.55 : activeForm === "glass" ? 0.5 : 0.08;
+        if (smashWarnCooldown > 0) {
+            smashWarnCooldown = Math.max(0, smashWarnCooldown - dt);
+        }
+        checkEndlessMorphProps(
+            pos,
+            progressS,
+            activeForm,
+            MARBLE_RADIUS,
+            (liftForce) => {
+                inUpdraftNow = true;
+                body.addForce({ x: 0, y: liftForce * pUpMult * MARBLE_MASS, z: 0 }, true);
+                if (activeForm === "bubble") {
+                    unlockAchievement("sky_soarer");
+                    const cv = body.linvel();
+                    if (cv.y < 3.4) {
+                        body.setLinvel({ x: cv.x, y: cv.y + 4.8 * dt, z: cv.z }, true);
+                    }
+                    if (consumeCleanSwap("bubble")) {
+                        triggerFlowReward(180, "CLEAN SWAP", true, true);
+                        hud.toast("CLEAN SWAP!", "good");
+                    }
+                }
+            },
+            (dir, strength) => {
+                const f = dir * strength * pWindMult * MARBLE_MASS;
+                body.addForce({ x: RIGHT.x * f, y: 0, z: RIGHT.z * f }, true);
+            },
+            (ws) => {
+                hitstopT = 0.045;
+                sfx.smash();
+                addCameraShake(0.24);
+                addFovKick(5.2);
+                flatForwardAt(endlessCourse, ws, TMP_FWD);
+                const cv = body.linvel();
+                const boost = Math.max(0, Math.min(2.0, 14.2 - Math.hypot(cv.x, cv.z)));
+                body.setLinvel({ x: cv.x + TMP_FWD.x * boost, y: cv.y, z: cv.z + TMP_FWD.z * boost }, true);
+                if (consumeCleanSwap("lead")) {
+                    triggerFlowReward(240, "CLEAN SWAP", true, true);
+                    hud.toast("CLEAN SMASH!", "good");
+                } else {
+                    triggerFlowReward(160, "SMASHED", true, false);
+                    hud.toast("SMASHED!", "good");
+                }
+                unlockAchievement("crystal_breaker");
+            },
+            (ws, wx, _wy, wz) => {
+                flatForwardAt(endlessCourse, ws, TMP_FWD);
+                const along = (pos.x - wx) * TMP_FWD.x + (pos.z - wz) * TMP_FWD.z;
+                const side = along >= 0 ? 1 : -1;
+                const push = MARBLE_RADIUS + 0.11 - Math.abs(along);
+                if (push > 0) {
+                    body.setTranslation({ x: pos.x + TMP_FWD.x * side * push, y: pos.y, z: pos.z + TMP_FWD.z * side * push }, true);
+                }
+                const cv = body.linvel();
+                const vn = cv.x * TMP_FWD.x + cv.z * TMP_FWD.z;
+                if (vn * side < 0) {
+                    const bounce = Math.max(3.6, -vn * side * 0.75);
+                    body.setLinvel({ x: cv.x + TMP_FWD.x * (side * bounce - vn), y: Math.max(cv.y, 0.25), z: cv.z + TMP_FWD.z * (side * bounce - vn) }, true);
+                }
+                if (smashWarnCooldown <= 0) {
+                    smashWarnCooldown = 1.0;
+                    sfx.bonk();
+                    addCameraShake(0.12);
+                    hud.toast("SWITCH TO LEAD", "warn");
+                }
+            },
+        );
+        return;
     }
 
     // --- Deterministic per-physics-step obstacles ---
@@ -624,6 +1037,7 @@ export function fixedUpdate(dt: number): void {
         addCameraShake(0.08);
         addFovKick(3.5);
         fx.boostFx();
+        triggerFlowReward(90, "BOOST");
     }
     padLatch = onPad;
 
@@ -680,6 +1094,8 @@ export function fixedUpdate(dt: number): void {
             addFovKick(5.5);
             fx.triggerBoostRingFx(r);
             hud.toast("TURBO RING", "good");
+            triggerFlowReward(200, "TURBO RING", true, true);
+            unlockAchievement("ring_master");
         }
     }
 
@@ -694,9 +1110,14 @@ export function fixedUpdate(dt: number): void {
             inUpdraftNow = true;
             body.addForce({ x: 0, y: up.liftForce * updraftMult * MARBLE_MASS, z: 0 }, true);
             if (activeForm === "bubble") {
+                unlockAchievement("sky_soarer");
                 const cv = body.linvel();
                 if (cv.y < 3.4) {
                     body.setLinvel({ x: cv.x, y: cv.y + 4.8 * dt, z: cv.z }, true);
+                }
+                if (consumeCleanSwap("bubble")) {
+                    triggerFlowReward(180, "CLEAN SWAP", true, true);
+                    hud.toast("CLEAN SWAP!", "good");
                 }
             }
         }
@@ -739,7 +1160,14 @@ export function fixedUpdate(dt: number): void {
                 const cv = body.linvel();
                 const boost = Math.max(0, Math.min(2.0, 14.2 - Math.hypot(cv.x, cv.z)));
                 body.setLinvel({ x: cv.x + TMP_FWD.x * boost, y: cv.y, z: cv.z + TMP_FWD.z * boost }, true);
-                hud.toast("SMASHED!", "good");
+                if (consumeCleanSwap("lead")) {
+                    triggerFlowReward(240, "CLEAN SWAP", true, true);
+                    hud.toast("CLEAN SMASH!", "good");
+                } else {
+                    triggerFlowReward(160, "SMASHED", true, false);
+                    hud.toast("SMASHED!", "good");
+                }
+                unlockAchievement("crystal_breaker");
             } else {
                 const side = along >= 0 ? 1 : -1;
                 const push = MARBLE_RADIUS + 0.11 - Math.abs(along);
@@ -766,6 +1194,8 @@ export function fixedUpdate(dt: number): void {
     for (let i = 0; i < c.bumpers.length; i += 1) {
         const cd = (bumperCooldown[i] ?? 0) - dt;
         bumperCooldown[i] = cd > 0 ? cd : 0;
+        const nmCd = (bumperNearMissCd[i] ?? 0) - dt;
+        bumperNearMissCd[i] = nmCd > 0 ? nmCd : 0;
         const bm = c.bumpers[i]!;
         const dx = pos.x - bm.x;
         const dz = pos.z - bm.z;
@@ -788,6 +1218,12 @@ export function fixedUpdate(dt: number): void {
                 addCameraShake(0.16);
                 fx.hitBumperFx(i);
             }
+        } else if (nmCd <= 0 && cd <= 0 && Math.hypot(v.x, v.z) > 6.5 && pos.y - bm.y > -0.1 && pos.y - bm.y < 0.56) {
+            const nearD = minD + 0.42;
+            if (distSq < nearD * nearD) {
+                bumperNearMissCd[i] = 1.2;
+                triggerFlowReward(140, "NEAR MISS", true, true);
+            }
         }
     }
 
@@ -795,12 +1231,15 @@ export function fixedUpdate(dt: number): void {
     for (let i = 0; i < c.sweepers.length; i += 1) {
         const cd = (sweeperCooldown[i] ?? 0) - dt;
         sweeperCooldown[i] = cd > 0 ? cd : 0;
+        const nmCd = (sweeperNearMissCd[i] ?? 0) - dt;
+        sweeperNearMissCd[i] = nmCd > 0 ? nmCd : 0;
         const angVel = fx.getSweeperPaddle(i, TMP_PAD);
         const dx = pos.x - TMP_PAD.x;
         const dy = pos.y - TMP_PAD.y;
         const dz = pos.z - TMP_PAD.z;
         const minD = MARBLE_RADIUS + 0.18;
-        if (Math.abs(dy) < 0.34 && dx * dx + dz * dz < minD * minD) {
+        const d2 = dx * dx + dz * dz;
+        if (Math.abs(dy) < 0.34 && d2 < minD * minD) {
             const dist = Math.max(1e-4, Math.hypot(dx, dz));
             let nx = dx / dist;
             let nz = dz / dist;
@@ -823,6 +1262,12 @@ export function fixedUpdate(dt: number): void {
                 sfx.bonk();
                 addCameraShake(0.18);
                 fx.hitSweeperFx(TMP_PAD.x, TMP_PAD.y, TMP_PAD.z);
+            }
+        } else if (nmCd <= 0 && cd <= 0 && Math.abs(dy) < 0.4 && Math.hypot(v.x, v.z) > 6.5) {
+            const nearD = minD + 0.44;
+            if (d2 < nearD * nearD) {
+                sweeperNearMissCd[i] = 1.2;
+                triggerFlowReward(170, "NEAR MISS", true, true);
             }
         }
     }
@@ -856,14 +1301,20 @@ export function update(dt: number): void {
     runPhaseTime += dt;
 
     const c = currentCourse();
+    const isEndless = activeMode === "endless";
+    const isDaily = activeMode === "daily";
+    const isProc = isEndless || isDaily;
     if (game.phase === "title") {
-        progressS = c.startS;
-        holdMarble(c.startS, POS);
+        progressS = isProc ? 1.2 : c.startS;
+        holdMarble(progressS, POS, isProc ? endlessCourse : undefined);
+        if (isProc) {
+            updateEndless(progressS, dt);
+        }
         if (drive.confirmPressed) {
             beginCountdown();
         }
     } else if (game.phase === "countdown") {
-        holdMarble(c.startS, POS);
+        holdMarble(isProc ? 1.2 : c.startS, POS, isProc ? endlessCourse : undefined);
         countdownT -= dt;
         const num = Math.ceil(countdownT / COUNTDOWN_STEP);
         if (num !== countdownNumber && num >= 1) {
@@ -877,9 +1328,11 @@ export function update(dt: number): void {
             lastRunTime = 0;
             hud.showCountdown("GO!");
             sfx.go();
-            placeMarble(c.startS, 1.3, MARBLE_RADIUS + 0.05);
-            progressS = c.startS;
-            ghost.startGhostRun();
+            placeMarble(isProc ? 1.2 : c.startS, 1.3, MARBLE_RADIUS + 0.05, isProc ? endlessCourse : undefined);
+            progressS = isProc ? 1.2 : c.startS;
+            if (!isEndless) {
+                ghost.startGhostRun();
+            }
         }
     } else if (game.phase === "running") {
         updateRunning(dt);
@@ -941,10 +1394,30 @@ function updateRunning(dt: number): void {
         applyMorph(nextMorphForm(getMarbleMorph()));
     }
     const c = currentCourse();
+    const isEndless = activeMode === "endless";
+    const isDaily = activeMode === "daily";
+    const isProc = isEndless || isDaily;
+    const track = isProc ? endlessCourse : c;
     const pos = marblePosition(POS);
     updateProgress(pos);
-    game.time += dt;
-    ghost.stepGhost(game.time, pos, marbleRoot.quaternion);
+    if (isEndless) {
+        game.time = Math.max(0, progressS - 1.2);
+        updateEndless(progressS, dt);
+        const moodIdx = Math.floor(game.time / 180) % COURSES.length;
+        if (moodIdx !== endlessMoodIdx) {
+            endlessMoodIdx = moodIdx;
+            const mc = COURSES[moodIdx]!;
+            applyCourseMood(mc.mood);
+            applyLandmarkMood(mc.mood);
+            sfx.setMusicTheme(sfx.themeForCourse(mc.id));
+        }
+    } else {
+        game.time += dt;
+        if (isDaily) {
+            updateEndless(progressS, dt);
+        }
+        ghost.stepGhost(game.time, pos, marbleRoot.quaternion);
+    }
     if (respawnGrace > 0) {
         respawnGrace -= dt;
     }
@@ -954,21 +1427,54 @@ function updateRunning(dt: number): void {
 
     const v = marbleBody.linvel();
     game.speed = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    if (game.speed >= 13.5) {
+        unlockAchievement("speed_demon");
+    }
+    if (onIceNow && grounded && game.speed >= 10.0) {
+        unlockAchievement("ice_drifter");
+    }
+    const driftRes = tickIceDriftFlow(dt, onIceNow && grounded && Math.abs(drive.steer) > 0.15, game.speed);
+    if (driftRes !== undefined && driftRes.combo >= 5) {
+        unlockAchievement("flow_x5");
+    }
     game.grounded = grounded;
     game.boosting = boostFlash > 0;
-    game.progress = MathUtils.clamp(progressS / c.finishS, 0, 1);
+    game.progress = isEndless
+        ? (game.time % 200) / 200
+        : isDaily
+          ? MathUtils.clamp(progressS / Math.max(1, dailyFinishS), 0, 1)
+          : MathUtils.clamp(progressS / c.finishS, 0, 1);
 
     // Landing effect (set during the physics step).
     if (landedImpact > 0) {
         const form = getMarbleMorph();
+        const landSample = sampleAt(track, progressS);
         if (form === "lead") {
             const heavy = Math.min(1, landedImpact * 1.35);
-            sfx.land(heavy);
-            addCameraShake(0.11 + landedImpact * 0.16);
-            if (landedImpact > 0.35) {
-                addFovKick(2.2);
+            if (landedAirTime > 0.22 && landSample.ty < -0.05) {
+                const fl = Math.max(1e-6, Math.hypot(landSample.tx, landSample.tz));
+                const bonus = Math.min(3.2, 1.4 + landedAirTime * 2.4);
+                marbleBody.setLinvel(
+                    { x: v.x + (landSample.tx / fl) * bonus, y: v.y, z: v.z + (landSample.tz / fl) * bonus },
+                    true,
+                );
+                boostFlash = Math.max(boostFlash, 0.45);
+                sfx.slam();
+                addCameraShake(0.2 + landedImpact * 0.12);
+                addFovKick(3.8);
+                fx.boostFx();
+                const clean = consumeCleanSwap("lead");
+                triggerFlowReward(clean ? 260 : 190, clean ? "CLEAN SLAM" : "SLOPE SLAM", true, true);
+                hud.toast(clean ? "CLEAN SLOPE SLAM!" : "SLOPE SLAM!", "good");
+                unlockAchievement("slope_slammer");
+            } else {
+                sfx.land(heavy);
+                addCameraShake(0.11 + landedImpact * 0.16);
+                if (landedImpact > 0.35) {
+                    addFovKick(2.2);
+                }
+                fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, heavy);
             }
-            fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, heavy);
         } else if (form === "bubble") {
             const soft = landedImpact * 0.32;
             sfx.land(soft);
@@ -979,42 +1485,34 @@ function updateRunning(dt: number): void {
             addCameraShake(0.05 + landedImpact * 0.12);
             fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, landedImpact);
         }
+        if (landedAirTime >= 0.72) {
+            triggerFlowReward(Math.min(320, Math.round(landedAirTime * 160)), "AIR TIME", true, true);
+        }
         landedImpact = 0;
+        landedAirTime = 0;
     }
 
     // Falling off the run or manual reset.
-    const here = sampleAt(c, progressS);
+    const here = sampleAt(track, progressS);
     const fell = pos.y < here.y - FALL_DEPTH || pos.y < -30;
     if (fell) {
-        doRespawn(true);
-    } else if (drive.respawnPressed && respawnGrace <= 0) {
+        if (isEndless) {
+            finishEndlessRun();
+        } else {
+            doRespawn(true);
+        }
+    } else if (!isEndless && drive.respawnPressed && respawnGrace <= 0) {
         doRespawn(false);
     }
 
-    // Collectible stars.
-    for (const st of c.stars) {
-        if (fx.isStarTaken(st.index)) {
-            continue;
-        }
-        const dx = pos.x - st.x;
-        const dy = pos.y - st.y;
-        const dz = pos.z - st.z;
-        if (dx * dx + dy * dy + dz * dz < STAR_RADIUS * STAR_RADIUS) {
-            game.stars += 1;
-            fx.collectStar(st.index);
-            sfx.star(game.stars);
-        }
-    }
-
-    // Checkpoints.
-    for (const cp of c.checkpoints) {
-        if (cp.index > checkpointIdx && progressS >= cp.s) {
-            checkpointIdx = cp.index;
-            game.checkpoint = cp.index;
-            const delta = ghost.recordSplit(cp.index - 1, game.time);
-            sfx.checkpoint();
-            fx.checkpointFx(cp.index);
-            if (cp.s < c.finishS - 2) {
+    if (isDaily) {
+        for (const cp of dailyCheckpoints) {
+            if (cp.index > checkpointIdx && progressS >= cp.s) {
+                checkpointIdx = cp.index;
+                game.checkpoint = cp.index;
+                const delta = ghost.recordSplit(cp.index - 1, game.time);
+                sfx.checkpoint();
+                markDailyCheckpoint(cp.index);
                 if (delta !== undefined) {
                     const sign = delta <= 0 ? "" : "+";
                     hud.toastSplit("CHECKPOINT", `${sign}${delta.toFixed(2)}s`, delta <= 0 ? "ahead" : "behind");
@@ -1023,17 +1521,80 @@ function updateRunning(dt: number): void {
                 }
             }
         }
-    }
+        if (dailyFinishS > 0 && progressS >= dailyFinishS) {
+            finishDailyRun();
+        }
+    } else if (!isEndless) {
+        // Collectible stars.
+        for (const st of c.stars) {
+            if (fx.isStarTaken(st.index)) {
+                continue;
+            }
+            const dx = pos.x - st.x;
+            const dy = pos.y - st.y;
+            const dz = pos.z - st.z;
+            if (dx * dx + dy * dy + dz * dz < STAR_RADIUS * STAR_RADIUS) {
+                game.stars += 1;
+                fx.collectStar(st.index);
+                sfx.star(game.stars);
+                triggerFlowReward(120, "STAR");
+            }
+        }
 
-    // Finish line.
-    if (progressS >= c.finishS) {
-        finishRun();
+        // Checkpoints.
+        for (const cp of c.checkpoints) {
+            if (cp.index > checkpointIdx && progressS >= cp.s) {
+                checkpointIdx = cp.index;
+                game.checkpoint = cp.index;
+                const delta = ghost.recordSplit(cp.index - 1, game.time);
+                sfx.checkpoint();
+                fx.checkpointFx(cp.index);
+                if (cp.s < c.finishS - 2) {
+                    if (delta !== undefined) {
+                        const sign = delta <= 0 ? "" : "+";
+                        hud.toastSplit("CHECKPOINT", `${sign}${delta.toFixed(2)}s`, delta <= 0 ? "ahead" : "behind");
+                    } else {
+                        hud.toast("CHECKPOINT", "good");
+                    }
+                }
+            }
+        }
+
+        // Finish line (with Star Attack barrier).
+        if (starBlockCooldown > 0) {
+            starBlockCooldown -= dt;
+        }
+        if (progressS >= c.finishS) {
+            if (activeMode === "stars" && game.stars < c.stars.length) {
+                if (starBlockCooldown <= 0) {
+                    starBlockCooldown = 1.1;
+                    const lv = marbleBody.linvel();
+                    flatForwardAt(c, c.finishS, FWD);
+                    const back = Math.max(4.5, Math.hypot(lv.x, lv.z) * 0.55);
+                    marbleBody.setLinvel({ x: -FWD.x * back, y: Math.max(1.2, lv.y), z: -FWD.z * back }, true);
+                    sfx.bonk();
+                    addCameraShake(0.14);
+                    hud.toast(`NEED ALL ${c.stars.length} STARS (${game.stars}/${c.stars.length})`, "warn");
+                }
+            } else {
+                finishRun();
+            }
+        }
     }
 }
 
 /** Chase camera, sky dome and stagger animation. Runs after physics and animations. */
 export function lateUpdate(dt: number): void {
     marblePosition(POS);
-    updateCamera(dt, POS, progressS, game.speed, game.phase === "running" ? steerSmooth : 0, lowBlend);
+    const useProc = activeMode === "endless" || activeMode === "daily";
+    updateCamera(
+        dt,
+        POS,
+        progressS,
+        game.speed,
+        game.phase === "running" ? steerSmooth : 0,
+        lowBlend,
+        useProc ? { samples: endlessCourse.samples, startS: 1.2 } : undefined,
+    );
     skyDome.position.copy(gameCamera.position);
 }

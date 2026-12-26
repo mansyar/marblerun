@@ -3,6 +3,11 @@ import { game, MedalKind } from "../game/state";
 import { COURSES, currentCourse } from "../track/course";
 import { getMarbleSkin, MARBLE_SKINS } from "../game/marble";
 import { getMorphProfile, MorphForm } from "../game/morph";
+import { GAME_MODES, GameMode } from "../game/modes";
+import { getActiveTrail, getProgressStats, isSkinUnlocked, isTrailUnlocked, TRAIL_STYLES, TrailId } from "../game/progression";
+import { ACHIEVEMENTS, getUnlockedCount } from "../game/achievements";
+import { formatDailyCountdown, getDailyDateKey } from "../game/daily";
+import type { FlowSnapshot } from "../game/flow";
 
 export const hudActions: {
     onStart: () => void;
@@ -11,8 +16,14 @@ export const hudActions: {
     onResume: () => void;
     onToggleMute: () => void;
     onSelectCourse: (id: string) => void;
+    onSelectMode: (mode: GameMode) => void;
     onNextCourse: () => void;
     onSelectSkin: (id: string) => void;
+    onSelectTrail: (id: TrailId) => void;
+    getActiveMode: () => GameMode;
+    getDailyDateKey: () => string;
+    getDailyStreak: () => number;
+    getFlow: () => FlowSnapshot;
     getCourseMedal: (id: string) => MedalKind;
 } = {
     onStart: () => {},
@@ -21,8 +32,14 @@ export const hudActions: {
     onResume: () => {},
     onToggleMute: () => {},
     onSelectCourse: () => {},
+    onSelectMode: () => {},
     onNextCourse: () => {},
     onSelectSkin: () => {},
+    onSelectTrail: () => {},
+    getActiveMode: () => "classic",
+    getDailyDateKey: () => getDailyDateKey(),
+    getDailyStreak: () => 0,
+    getFlow: () => ({ score: 0, combo: 1, gauge: 0, label: "", labelSeq: 0, bestScore: 0 }),
     getCourseMedal: () => "none",
 };
 
@@ -54,15 +71,29 @@ const courseButtonsMarkup = (): string =>
         (c) =>
             `<button class="track-pill" data-course="${c.id}" id="track-${c.id}"><span class="track-dot" id="dot-${c.id}"></span>${c.title}</button>`,
     ).join("");
-
+const modeButtonsMarkup = (): string =>
+    GAME_MODES.map(
+        (m) => `<button class="mode-pill" id="mode-${m.id}" title="${m.shortHint}">${m.label}</button>`,
+    ).join("");
 const skinSwatchesMarkup = (): string =>
     MARBLE_SKINS.map(
-        (sk) =>
-            `<button class="skin-swatch" id="skin-${sk.id}" title="${sk.name}" style="background: ${sk.swatch};"></button>`,
+        (sk) => `<button class="skin-swatch" id="skin-${sk.id}" title="${sk.name}" style="background: ${sk.swatch};"></button>`,
+    ).join("");
+const trailButtonsMarkup = (): string =>
+    TRAIL_STYLES.map(
+        (tr) => `<button class="trail-pill" id="trail-${tr.id}">${tr.name}</button>`,
     ).join("");
 
 root.innerHTML = `
     <div class="hud-progress"><div class="hud-progress-fill" id="hud-progress-fill"></div></div>
+    <div class="hud-flow" id="hud-flow">
+        <div class="hud-flow-row">
+            <span class="hud-flow-mult" id="hud-flow-mult">x1</span>
+            <span class="hud-flow-score" id="hud-flow-score">0</span>
+        </div>
+        <div class="hud-flow-track"><div class="hud-flow-fill" id="hud-flow-fill"></div></div>
+        <div class="hud-flow-label" id="hud-flow-label"></div>
+    </div>
     <div class="hud-top-left">
         <div class="hud-time" id="hud-time">0:00.00</div>
         <div class="hud-stars" id="hud-stars">${pipMarkup("pip-", "")}</div>
@@ -77,14 +108,14 @@ root.innerHTML = `
     <div class="hud-countdown" id="hud-countdown"></div>
     <div class="hud-veil" id="hud-veil"></div>
     <div class="screen" id="screen-title">
-        <div class="title-kicker">MARBLE RUN</div>
         <h1 class="title-main" id="title-main">SKYRAIL</h1>
-        <div class="title-sub" id="title-sub">One marble. One sky. One perfect line.</div>
+        <div class="title-sub" id="title-sub"></div>
         <div class="track-select" id="track-select">${courseButtonsMarkup()}</div>
+        <div class="mode-select" id="mode-select">${modeButtonsMarkup()}</div>
         <div class="skin-select" id="skin-select">${skinSwatchesMarkup()}</div>
+        <div class="trail-select" id="trail-select">${trailButtonsMarkup()}</div>
         <button class="btn btn-primary" id="btn-start">Start Run</button>
-        <div class="title-meta" id="title-best">NO BEST TIME YET</div>
-        <div class="title-hint">WASD / STICK — ROLL &nbsp;·&nbsp; SPACE — JUMP &nbsp;·&nbsp; R — RESET TO CHECKPOINT</div>
+        <div class="title-meta" id="title-best">—</div>
     </div>
     <div class="screen" id="screen-pause">
         <div class="pause-title">PAUSED</div>
@@ -118,6 +149,11 @@ const speedFillEl = byId("hud-speed-fill");
 const morphOrbEl = byId("morph-orb");
 const morphLabelEl = byId("morph-label");
 const progressFillEl = byId("hud-progress-fill");
+const flowEl = byId("hud-flow");
+const flowMultEl = byId("hud-flow-mult");
+const flowScoreEl = byId("hud-flow-score");
+const flowFillEl = byId("hud-flow-fill");
+const flowLabelEl = byId("hud-flow-label");
 const toastEl = byId("hud-toast");
 const countdownEl = byId("hud-countdown");
 const veilEl = byId("hud-veil");
@@ -148,6 +184,15 @@ for (const c of COURSES) {
         hudActions.onSelectCourse(c.id);
     });
 }
+const modeButtons = new Map<string, HTMLElement>();
+for (const m of GAME_MODES) {
+    const btn = byId(`mode-${m.id}`);
+    modeButtons.set(m.id, btn);
+    btn.addEventListener("click", () => {
+        btn.blur();
+        hudActions.onSelectMode(m.id);
+    });
+}
 const skinButtons = new Map<string, HTMLElement>();
 for (const sk of MARBLE_SKINS) {
     const btn = byId(`skin-${sk.id}`);
@@ -155,6 +200,15 @@ for (const sk of MARBLE_SKINS) {
     btn.addEventListener("click", () => {
         btn.blur();
         hudActions.onSelectSkin(sk.id);
+    });
+}
+const trailButtons = new Map<string, HTMLElement>();
+for (const tr of TRAIL_STYLES) {
+    const btn = byId(`trail-${tr.id}`);
+    trailButtons.set(tr.id, btn);
+    btn.addEventListener("click", () => {
+        btn.blur();
+        hudActions.onSelectTrail(tr.id);
     });
 }
 
@@ -216,21 +270,40 @@ let lastBestText = "";
 let lastSpeedText = "";
 let lastBoost = false;
 let lastProgressText = "";
+let lastFlowScore = -1;
+let lastFlowCombo = -1;
+let lastFlowSeq = -1;
+let lastFlowVisible = false;
 
 function refreshCourseHeader(): void {
     const c = currentCourse();
-    titleMainEl.textContent = c.title.toUpperCase();
+    const mode = hudActions.getActiveMode();
+    const modeDef = GAME_MODES.find((m) => m.id === mode) ?? GAME_MODES[0]!;
+    const dateKey = hudActions.getDailyDateKey();
+    const streak = hudActions.getDailyStreak();
+    titleMainEl.textContent = mode === "endless" ? "ENDLESS" : mode === "daily" ? `DAILY ${dateKey.slice(5)}` : c.title.toUpperCase();
     titleMainEl.style.textShadow = `0 0.35rem 0 ${c.mood.titleAccent}, 0 0.42rem 0.9rem rgba(6, 30, 70, 0.55)`;
-    titleSubEl.textContent = c.subtitle;
+    titleSubEl.textContent =
+        mode === "classic"
+            ? c.subtitle
+            : mode === "daily"
+              ? `${streak > 0 ? `${streak}d streak · ` : ""}${formatDailyCountdown()}`
+              : modeDef.shortHint;
     for (const course of COURSES) {
         const btn = trackButtons.get(course.id);
         const dot = trackDots.get(course.id);
         if (btn !== undefined) {
-            btn.className = course.id === c.id ? "track-pill active" : "track-pill";
+            btn.className = mode !== "endless" && mode !== "daily" && course.id === c.id ? "track-pill active" : "track-pill";
         }
         if (dot !== undefined) {
             const medal = hudActions.getCourseMedal(course.id);
             dot.className = medal === "none" ? "track-dot" : `track-dot ${medal}`;
+        }
+    }
+    for (const m of GAME_MODES) {
+        const btn = modeButtons.get(m.id);
+        if (btn !== undefined) {
+            btn.className = m.id === mode ? "mode-pill active" : "mode-pill";
         }
     }
     const idx = COURSES.findIndex((item) => item.id === c.id);
@@ -240,16 +313,36 @@ function refreshCourseHeader(): void {
 
 export function refreshSkinSelection(): void {
     const current = getMarbleSkin();
+    const curTrail = getActiveTrail();
+    const stats = getProgressStats();
     for (const sk of MARBLE_SKINS) {
         const btn = skinButtons.get(sk.id);
         if (btn !== undefined) {
-            btn.className = sk.id === current ? "skin-swatch active" : "skin-swatch";
+            const check = isSkinUnlocked(sk.id, stats);
+            btn.className = `skin-swatch${sk.id === current ? " active" : ""}${check.unlocked ? "" : " locked"}`;
+        }
+    }
+    for (const tr of TRAIL_STYLES) {
+        const btn = trailButtons.get(tr.id);
+        if (btn !== undefined) {
+            const unlocked = isTrailUnlocked(tr.id, stats);
+            btn.className = `trail-pill${tr.id === curTrail.id ? " active" : ""}${unlocked ? "" : " locked"}`;
         }
     }
 }
 
 function refreshTitleBest(): void {
-    titleBestEl.textContent = game.bestTime > 0 ? `BEST TIME  ${formatTime(game.bestTime)}` : "NO BEST TIME YET";
+    const mode = hudActions.getActiveMode();
+    const stats = getProgressStats();
+    const bestPart =
+        mode === "endless"
+            ? game.bestTime > 0
+                ? `BEST ${Math.floor(game.bestTime)} M`
+                : "BEST —"
+            : game.bestTime > 0
+              ? `BEST ${formatTime(game.bestTime)}`
+              : "BEST —";
+    titleBestEl.textContent = `${bestPart} · MEDALS ${stats.medals}/${COURSES.length} · TROPHIES ${getUnlockedCount()}/${ACHIEVEMENTS.length}`;
     refreshCourseHeader();
     refreshSkinSelection();
 }
@@ -339,37 +432,77 @@ export function flashVeil(): void {
 }
 
 export function showResults(): void {
+    const mode = hudActions.getActiveMode();
+    const isEndless = mode === "endless";
+    const isDaily = mode === "daily";
+    const flowSnap = hudActions.getFlow();
+    const styleSuffix = flowSnap.score > 0 ? ` · STYLE ${flowSnap.score}` : "";
     const medal = game.medal;
-    if (medal === "platinum") {
-        resultMedalEl.textContent = "PLATINUM MEDAL";
+    if (isEndless) {
+        resultMedalEl.textContent = "ENDLESS RUN";
         resultMedalEl.className = "result-medal platinum";
-    } else if (medal === "gold") {
-        resultMedalEl.textContent = "GOLD MEDAL";
+        resultTimeEl.textContent = `${Math.floor(game.finalTime)} M`;
+        if (game.newBest) {
+            resultMetaEl.textContent = `NEW BEST DISTANCE!${styleSuffix}`;
+            resultMetaEl.className = "result-meta new";
+        } else if (game.bestTime > 0) {
+            resultMetaEl.textContent = `BEST ${Math.floor(game.bestTime)} M${styleSuffix}`;
+            resultMetaEl.className = "result-meta";
+        } else {
+            resultMetaEl.textContent = `BEST —${styleSuffix}`;
+            resultMetaEl.className = "result-meta";
+        }
+        btnNext.style.display = "none";
+    } else if (isDaily) {
+        const streak = hudActions.getDailyStreak();
+        resultMedalEl.textContent = streak > 0 ? `DAILY · ${streak}D STREAK` : `DAILY ${hudActions.getDailyDateKey().slice(5)}`;
         resultMedalEl.className = "result-medal gold";
-    } else if (medal === "silver") {
-        resultMedalEl.textContent = "SILVER MEDAL";
-        resultMedalEl.className = "result-medal silver";
-    } else if (medal === "bronze") {
-        resultMedalEl.textContent = "BRONZE MEDAL";
-        resultMedalEl.className = "result-medal bronze";
+        resultTimeEl.textContent = formatTime(game.finalTime);
+        if (game.newBest) {
+            resultMetaEl.textContent = `NEW DAILY BEST!${styleSuffix}`;
+            resultMetaEl.className = "result-meta new";
+        } else if (game.bestTime > 0) {
+            const gap = game.finalTime - game.bestTime;
+            resultMetaEl.textContent = `BEST ${formatTime(game.bestTime)}  (+${gap.toFixed(2)}s)${styleSuffix}`;
+            resultMetaEl.className = "result-meta";
+        } else {
+            resultMetaEl.textContent = `BEST —${styleSuffix}`;
+            resultMetaEl.className = "result-meta";
+        }
+        btnNext.style.display = "none";
     } else {
-        resultMedalEl.textContent = "FINISHED";
-        resultMedalEl.className = "result-medal";
-    }
-    resultTimeEl.textContent = formatTime(game.finalTime);
-    if (game.newBest) {
-        resultMetaEl.textContent = "NEW BEST TIME!";
-        resultMetaEl.className = "result-meta new";
-    } else if (game.bestTime > 0) {
-        const gap = game.finalTime - game.bestTime;
-        resultMetaEl.textContent = `BEST ${formatTime(game.bestTime)}  (+${gap.toFixed(2)}s)`;
-        resultMetaEl.className = "result-meta";
-    } else {
-        resultMetaEl.textContent = "BEST —";
-        resultMetaEl.className = "result-meta";
+        btnNext.style.display = "";
+        if (medal === "platinum") {
+            resultMedalEl.textContent = "PLATINUM MEDAL";
+            resultMedalEl.className = "result-medal platinum";
+        } else if (medal === "gold") {
+            resultMedalEl.textContent = "GOLD MEDAL";
+            resultMedalEl.className = "result-medal gold";
+        } else if (medal === "silver") {
+            resultMedalEl.textContent = "SILVER MEDAL";
+            resultMedalEl.className = "result-medal silver";
+        } else if (medal === "bronze") {
+            resultMedalEl.textContent = "BRONZE MEDAL";
+            resultMedalEl.className = "result-medal bronze";
+        } else {
+            resultMedalEl.textContent = "FINISHED";
+            resultMedalEl.className = "result-medal";
+        }
+        resultTimeEl.textContent = formatTime(game.finalTime);
+        if (game.newBest) {
+            resultMetaEl.textContent = `NEW BEST TIME!${styleSuffix}`;
+            resultMetaEl.className = "result-meta new";
+        } else if (game.bestTime > 0) {
+            const gap = game.finalTime - game.bestTime;
+            resultMetaEl.textContent = `BEST ${formatTime(game.bestTime)}  (+${gap.toFixed(2)}s)${styleSuffix}`;
+            resultMetaEl.className = "result-meta";
+        } else {
+            resultMetaEl.textContent = `BEST —${styleSuffix}`;
+            resultMetaEl.className = "result-meta";
+        }
     }
     resultStarsLabelEl.textContent = "STARS";
-    const total = currentCourse().stars.length;
+    const total = isEndless ? 0 : game.starsTotal;
     for (let i = 0; i < resultPips.length; i += 1) {
         const pip = resultPips[i];
         if (pip !== undefined) {
@@ -386,17 +519,24 @@ export function showResults(): void {
 /** Called every frame by the run loop. */
 export function syncHud(dt: number): void {
     void dt;
+    const isEndless = hudActions.getActiveMode() === "endless";
     if (game.phase !== lastPhase) {
         lastPhase = game.phase;
         root.className = `phase-${game.phase}`;
     }
     const shownTime = game.phase === "finished" ? game.finalTime : game.time;
-    const timerText = formatTime(shownTime);
+    const timerText = isEndless ? `${Math.floor(shownTime)} M` : formatTime(shownTime);
     if (timerText !== lastTimerText) {
         lastTimerText = timerText;
         timeEl.textContent = timerText;
     }
-    const bestText = game.bestTime > 0 ? formatTime(game.bestTime) : "—";
+    const bestText = isEndless
+        ? game.bestTime > 0
+            ? `${Math.floor(game.bestTime)} M`
+            : "—"
+        : game.bestTime > 0
+          ? formatTime(game.bestTime)
+          : "—";
     if (bestText !== lastBestText) {
         lastBestText = bestText;
         bestEl.textContent = bestText;
@@ -427,6 +567,32 @@ export function syncHud(dt: number): void {
     if (progressText !== lastProgressText) {
         lastProgressText = progressText;
         progressFillEl.style.width = progressText;
+    }
+    const fl = hudActions.getFlow();
+    const showFlow = game.phase === "running" && fl.score > 0;
+    if (showFlow !== lastFlowVisible) {
+        lastFlowVisible = showFlow;
+        flowEl.className = showFlow ? "hud-flow visible" : "hud-flow";
+    }
+    if (showFlow) {
+        if (fl.score !== lastFlowScore) {
+            lastFlowScore = fl.score;
+            flowScoreEl.textContent = String(fl.score);
+        }
+        if (fl.combo !== lastFlowCombo) {
+            lastFlowCombo = fl.combo;
+            flowMultEl.textContent = `x${fl.combo}`;
+            flowMultEl.className = fl.combo >= 4 ? "hud-flow-mult hot" : "hud-flow-mult";
+        }
+        if (fl.labelSeq !== lastFlowSeq) {
+            lastFlowSeq = fl.labelSeq;
+            flowLabelEl.textContent = fl.label;
+            flowLabelEl.animate([{ opacity: 1, transform: "scale(1.12)" }, { opacity: 0.72, transform: "scale(1)" }], {
+                duration: 240,
+                easing: "ease-out",
+            });
+        }
+        flowFillEl.style.width = `${Math.max(0, Math.min(100, fl.gauge * 100)).toFixed(1)}%`;
     }
 }
 

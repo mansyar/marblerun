@@ -2,6 +2,7 @@ import { Group, Mesh, Object3D, Quaternion, ShaderMaterial, Vector3 } from "thre
 import { scene, storage } from "clay";
 import * as s from "clay/modeling";
 import { MARBLE_RADIUS } from "../settings";
+import { GameMode, ghostKey } from "./modes";
 import marbleVert from "./marble.vert.glsl";
 import ghostFrag from "./ghost.frag.glsl";
 
@@ -14,8 +15,8 @@ export type GhostRecord = {
     splits: number[];
 };
 
-function ghostKeyFor(courseId: string): string {
-    return `${courseId}.ghost.v1`;
+function ghostKeyFor(courseId: string, mode: GameMode = "classic"): string {
+    return ghostKey(courseId, mode);
 }
 
 function round3(n: number): number {
@@ -64,8 +65,8 @@ const pB = new Vector3();
 const qA = new Quaternion();
 const qB = new Quaternion();
 
-function readRecord(courseId: string): GhostRecord {
-    const stored = storage.get<GhostRecord>(ghostKeyFor(courseId), { frames: [], splits: [] });
+function readRecord(courseId: string, mode: GameMode = "classic"): GhostRecord {
+    const stored = storage.get<GhostRecord>(ghostKeyFor(courseId, mode), { frames: [], splits: [] });
     return {
         frames: Array.isArray(stored.frames) ? stored.frames : [],
         splits: Array.isArray(stored.splits) ? stored.splits : [],
@@ -73,8 +74,8 @@ function readRecord(courseId: string): GhostRecord {
 }
 
 /** Loads the personal-best ghost & checkpoint splits for a course. */
-export function loadGhost(courseId: string): void {
-    const rec = readRecord(courseId);
+export function loadGhost(courseId: string, mode: GameMode = "classic"): void {
+    const rec = readRecord(courseId, mode);
     pbFrames = rec.frames;
     pbSplits = rec.splits;
     hideGhost();
@@ -136,11 +137,11 @@ export function recordSplit(cpZeroIndex: number, splitTime: number): number | un
 }
 
 /** Saves the finished run as the new PB ghost & split table for the active course. */
-export function saveGhostBest(courseId: string, finalPos: Vector3, finalRot: Quaternion): void {
+export function saveGhostBest(courseId: string, finalPos: Vector3, finalRot: Quaternion, mode: GameMode = "classic"): void {
     recFrames.push(round3(finalPos.x), round3(finalPos.y), round3(finalPos.z), round3(finalRot.x), round3(finalRot.y), round3(finalRot.z), round3(finalRot.w));
     pbFrames = recFrames.slice();
     pbSplits = recSplits.slice();
-    storage.set<GhostRecord>(ghostKeyFor(courseId), { frames: pbFrames, splits: pbSplits });
+    storage.set<GhostRecord>(ghostKeyFor(courseId, mode), { frames: pbFrames, splits: pbSplits });
 }
 
 /** Debug/test helper returning current PB frame count. */

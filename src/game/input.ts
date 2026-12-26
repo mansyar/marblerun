@@ -26,6 +26,12 @@ export const drive: DriveInput = {
     morphTarget: undefined,
 };
 
+let mirrorInput = false;
+
+export function setMirrorInput(on: boolean): void {
+    mirrorInput = on;
+}
+
 function clamp(value: number, lo: number, hi: number): number {
     return value < lo ? lo : value > hi ? hi : value;
 }
@@ -109,6 +115,6 @@ export function pollInput(): void {
         }
     }
     drive.forward = clamp(forward, -1, 1);
-    drive.steer = clamp(steer, -1, 1);
+    drive.steer = clamp(mirrorInput ? -steer : steer, -1, 1);
     drive.jumpHeld = jumpHeld;
 }
