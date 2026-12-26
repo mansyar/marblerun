@@ -1,4 +1,4 @@
-export type GameMode = "classic" | "stars" | "mirror" | "endless";
+export type GameMode = "classic" | "stars" | "mirror" | "endless" | "daily";
 
 export type ModeDef = {
   id: GameMode;
@@ -8,6 +8,7 @@ export type ModeDef = {
 
 export const GAME_MODES: ModeDef[] = [
   { id: "classic", label: "Classic", shortHint: "Fastest time wins" },
+  { id: "daily", label: "Daily", shortHint: "Same seeded track for everyone today" },
   { id: "stars", label: "Star Attack", shortHint: "Collect all 5 stars to finish" },
   { id: "mirror", label: "Mirror", shortHint: "Left ↔ right flipped course" },
   { id: "endless", label: "Endless", shortHint: "Infinite skyrail — survive as far as you can" },

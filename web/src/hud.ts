@@ -10,6 +10,8 @@ import { ACHIEVEMENTS, getUnlockedCount, isAchievementUnlocked } from "./achieve
 import { fetchLeaderboard, getPlayerName, LeaderboardEntry, setPlayerName } from "./online";
 import { MORPH_PROFILES, MorphForm } from "./morph";
 import { isSwarmEnabled, toggleSwarm } from "./swarm";
+import { dailyCourseId, formatDailyCountdown, getDailyDateKey } from "./daily";
+import type { FlowSnapshot } from "./flow";
 
 export const hudActions = {
   onStart: () => {},
@@ -28,7 +30,11 @@ export const hudActions = {
   onShareGhost: () => {},
   onRaceGhost: (_ghostId: string) => {},
   onCycleMorph: () => {},
+  onMorphTo: (_form: MorphForm) => {},
   onToggleSwarm: (_enabled: boolean) => {},
+  getDailyDateKey: (): string => getDailyDateKey(),
+  getDailyStreak: (): number => 0,
+  getFlow: (): FlowSnapshot => ({ score: 0, combo: 1, gauge: 0, label: "", labelSeq: 0, bestScore: 0 }),
   getActiveMode: (): GameMode => "classic",
   getCourseMedal: (_id: string): MedalKind => "none",
 };
@@ -54,6 +60,14 @@ const trophyCards = ACHIEVEMENTS.map(
 root.innerHTML = `
   <div class="hud-speedlines" id="hud-speedlines"></div>
   <div class="hud-progress"><div class="hud-progress-fill" id="hud-progress-fill"></div></div>
+  <div class="hud-flow" id="hud-flow">
+    <div class="hud-flow-row">
+      <span class="hud-flow-mult" id="hud-flow-mult">x1</span>
+      <span class="hud-flow-score" id="hud-flow-score">0</span>
+    </div>
+    <div class="hud-flow-track"><div class="hud-flow-fill" id="hud-flow-fill"></div></div>
+    <div class="hud-flow-label" id="hud-flow-label"></div>
+  </div>
   <div class="hud-top-left">
     <div class="hud-time" id="hud-time">0:00.00</div>
     <div class="hud-stars">${pips("pip-", "")}</div>
@@ -69,9 +83,14 @@ root.innerHTML = `
     <div class="hud-speed-row"><span class="hud-speed-value" id="hud-speed-value">0.0</span><span class="hud-speed-unit">M/S</span></div>
     <div class="hud-speed-track"><div class="hud-speed-fill" id="hud-speed-fill"></div></div>
   </div>
-  <button class="hud-morph-pill" id="btn-morph" title="Morph marble (Q / Shift / 1-3)">
+  <button class="hud-morph-pill" id="btn-morph" title="Morph marble (Q / Shift / 1-3, swipe up Bubble / down Lead)">
     <span class="morph-orb" id="morph-orb"></span>
     <span id="morph-label">GLASS</span>
+    <span class="morph-dots" aria-hidden="true">
+      <span class="m-dot" id="mdot-glass"></span>
+      <span class="m-dot" id="mdot-lead"></span>
+      <span class="m-dot" id="mdot-bubble"></span>
+    </span>
   </button>
   <div class="touch-controls">
     <div class="touch-left">
@@ -216,6 +235,11 @@ const speedValEl = $("hud-speed-value");
 const speedFillEl = $("hud-speed-fill");
 const speedlinesEl = $("hud-speedlines");
 const progressFillEl = $("hud-progress-fill");
+const flowEl = $("hud-flow");
+const flowMultEl = $("hud-flow-mult");
+const flowScoreEl = $("hud-flow-score");
+const flowFillEl = $("hud-flow-fill");
+const flowLabelEl = $("hud-flow-label");
 const toastEl = $("hud-toast");
 const countdownEl = $("hud-countdown");
 const veilEl = $("hud-veil");
@@ -265,10 +289,16 @@ function formatEntryValue(entry: LeaderboardEntry, mode: GameMode): string {
 async function refreshLeaderboard(): Promise<void> {
   const c = currentCourse();
   const mode = hudActions.getActiveMode();
+  const dateKey = hudActions.getDailyDateKey();
+  const qCourse = mode === "daily" ? dailyCourseId(dateKey) : c.id;
   const modeLabel = (GAME_MODES.find((m) => m.id === mode) ?? GAME_MODES[0]).label.toUpperCase();
-  boardHeadingEl.textContent = mode === "endless" ? "ENDLESS — GLOBAL TOP 20" : `${c.title.toUpperCase()} · ${modeLabel}`;
+  boardHeadingEl.textContent = mode === "endless"
+    ? "ENDLESS — GLOBAL TOP 20"
+    : mode === "daily"
+      ? `DAILY ${dateKey.slice(5)} — TOP 20`
+      : `${c.title.toUpperCase()} · ${modeLabel}`;
   boardListEl.innerHTML = `<div class="board-empty">Loading leaderboard...</div>`;
-  const runs = await fetchLeaderboard(c.id, mode);
+  const runs = await fetchLeaderboard(qCourse, mode);
   if (runs.length === 0) {
     boardListEl.innerHTML = `<div class="board-empty">No online runs yet — be the first!</div>`;
     return;
@@ -341,6 +371,9 @@ const btnSwarm = $("btn-swarm");
 const btnMorph = $("btn-morph");
 const morphOrbEl = $("morph-orb");
 const morphLabelEl = $("morph-label");
+const mdotGlass = $("mdot-glass");
+const mdotLead = $("mdot-lead");
+const mdotBubble = $("mdot-bubble");
 const btnHaptics = $("btn-haptics");
 const btnSteer = $("btn-steer");
 const btnInstall = $("btn-install");
@@ -480,7 +513,35 @@ $("btn-pause-restart").addEventListener("click", () => hudActions.onRestart());
 $("btn-pause-title").addEventListener("click", () => hudActions.onTitle());
 $("btn-mute").addEventListener("click", () => hudActions.onToggleMute());
 btnSwarm.addEventListener("click", () => { const on = toggleSwarm(); refreshMobileToggles(); haptics.tap(); hudActions.onToggleSwarm(on); });
-btnMorph.addEventListener("pointerdown", (e) => { e.preventDefault(); hudActions.onCycleMorph(); });
+// Tap morph pill to cycle, or swipe up -> Bubble / swipe down -> Lead for effortless right-thumb chaining.
+let morphStartY: number | null = null;
+let morphSwiped = false;
+btnMorph.addEventListener("pointerdown", (e: PointerEvent) => {
+  e.preventDefault();
+  morphStartY = e.clientY;
+  morphSwiped = false;
+  btnMorph.setPointerCapture?.(e.pointerId);
+});
+btnMorph.addEventListener("pointermove", (e: PointerEvent) => {
+  if (morphStartY === null || morphSwiped) return;
+  const dy = e.clientY - morphStartY;
+  if (dy < -22) {
+    morphSwiped = true;
+    hudActions.onMorphTo("bubble");
+  } else if (dy > 22) {
+    morphSwiped = true;
+    hudActions.onMorphTo("lead");
+  }
+});
+const finishMorphPointer = () => {
+  if (morphStartY !== null && !morphSwiped) {
+    hudActions.onCycleMorph();
+  }
+  morphStartY = null;
+  morphSwiped = false;
+};
+btnMorph.addEventListener("pointerup", finishMorphPointer);
+btnMorph.addEventListener("pointercancel", () => { morphStartY = null; morphSwiped = false; });
 btnHaptics.addEventListener("click", () => { toggleHaptics(); refreshMobileToggles(); });
 btnSteer.addEventListener("click", () => {
   const next = getSteerMode() === "pad" ? "tilt" : "pad";
@@ -505,6 +566,10 @@ let lastSpeed = "";
 let lastBoost = false;
 let lastProg = "";
 let lastSpeedline = "";
+let lastFlowScore = -1;
+let lastFlowCombo = -1;
+let lastFlowSeq = -1;
+let lastFlowVisible = false;
 
 export function refreshSkinSelection(): void {
   const cur = getMarbleSkin();
@@ -537,14 +602,30 @@ export function refreshTrackSelection(): void {
   const c = currentCourse();
   const mode = hudActions.getActiveMode();
   const modeDef = GAME_MODES.find((m) => m.id === mode) ?? GAME_MODES[0];
-  titleMainEl.textContent = mode === "endless" ? "ENDLESS" : c.title.toUpperCase();
+  const dateKey = hudActions.getDailyDateKey();
+  const streak = hudActions.getDailyStreak();
+  titleMainEl.textContent = mode === "endless" ? "ENDLESS" : mode === "daily" ? `DAILY ${dateKey.slice(5)}` : c.title.toUpperCase();
   titleMainEl.style.textShadow = `0 0.32rem 0 ${c.mood.titleAccent}, 0 0.42rem 0.9rem rgba(6, 30, 70, 0.55)`;
-  titleSubEl.textContent = mode === "classic" ? c.subtitle : mode === "endless" ? modeDef.shortHint : `${modeDef.label} — ${modeDef.shortHint}`;
-  modeHintEl.textContent = modeDef.shortHint;
+  titleSubEl.textContent = mode === "classic"
+    ? c.subtitle
+    : mode === "daily"
+      ? `${streak > 0 ? `${streak}d streak · ` : ""}Resets in ${formatDailyCountdown()}`
+      : mode === "endless"
+        ? modeDef.shortHint
+        : `${modeDef.label} — ${modeDef.shortHint}`;
+  modeHintEl.textContent = mode === "daily"
+    ? `${modeDef.shortHint}${streak > 0 ? ` · ${streak}d streak` : ""} (${formatDailyCountdown()} left)`
+    : modeDef.shortHint;
   titleBestEl.textContent = mode === "endless"
     ? (game.bestTime > 0 ? `BEST ${Math.floor(game.bestTime)} M` : "BEST —")
     : (game.bestTime > 0 ? `BEST ${formatTime(game.bestTime)}` : "BEST —");
-  dockTrackVal.textContent = mode === "endless" ? "ENDLESS" : mode === "classic" ? c.title.toUpperCase() : `${c.title.toUpperCase()} · ${modeDef.label.toUpperCase()}`;
+  dockTrackVal.textContent = mode === "endless"
+    ? "ENDLESS"
+    : mode === "daily"
+      ? `DAILY ${dateKey.slice(5)}`
+      : mode === "classic"
+        ? c.title.toUpperCase()
+        : `${c.title.toUpperCase()} · ${modeDef.label.toUpperCase()}`;
   const activeMedal = hudActions.getCourseMedal(c.id);
   dockCourseDot.className = activeMedal === "none" ? "dock-dot" : `dock-dot ${activeMedal}`;
   for (const item of COURSES) {
@@ -567,6 +648,9 @@ export function refreshMorphBadge(form: MorphForm): void {
   const prof = MORPH_PROFILES[form];
   morphOrbEl.style.background = prof.swatch;
   morphLabelEl.textContent = prof.label;
+  mdotGlass.className = form === "glass" ? "m-dot on glass" : "m-dot";
+  mdotLead.className = form === "lead" ? "m-dot on lead" : "m-dot";
+  mdotBubble.className = form === "bubble" ? "m-dot on bubble" : "m-dot";
 }
 
 export function refreshMobileToggles(): void {
@@ -639,19 +723,38 @@ export function flashVeil(): void { veilEl.animate([{ opacity: 0 }, { opacity: 1
 
 export function showResults(): void {
   const isEndless = hudActions.getActiveMode() === "endless";
+  const isDaily = hudActions.getActiveMode() === "daily";
+  const flowSnap = hudActions.getFlow();
+  const styleSuffix = flowSnap.score > 0 ? ` · STYLE ${flowSnap.score}` : "";
   const m = game.medal;
   if (isEndless) {
     resultMedalEl.textContent = "ENDLESS RUN";
     resultMedalEl.className = "result-medal platinum";
     resultTimeEl.textContent = `${Math.floor(game.finalTime)} M`;
     if (game.newBest) {
-      resultMetaEl.textContent = "NEW BEST DISTANCE!";
+      resultMetaEl.textContent = `NEW BEST DISTANCE!${styleSuffix}`;
       resultMetaEl.className = "result-meta new";
     } else if (game.bestTime > 0) {
-      resultMetaEl.textContent = `BEST ${Math.floor(game.bestTime)} M`;
+      resultMetaEl.textContent = `BEST ${Math.floor(game.bestTime)} M${styleSuffix}`;
       resultMetaEl.className = "result-meta";
     } else {
-      resultMetaEl.textContent = "BEST —";
+      resultMetaEl.textContent = `BEST —${styleSuffix}`;
+      resultMetaEl.className = "result-meta";
+    }
+    btnNext.style.display = "none";
+  } else if (isDaily) {
+    const streak = hudActions.getDailyStreak();
+    resultMedalEl.textContent = streak > 0 ? `DAILY · ${streak}D STREAK` : `DAILY ${hudActions.getDailyDateKey().slice(5)}`;
+    resultMedalEl.className = "result-medal gold";
+    resultTimeEl.textContent = formatTime(game.finalTime);
+    if (game.newBest) {
+      resultMetaEl.textContent = `NEW DAILY BEST!${styleSuffix}`;
+      resultMetaEl.className = "result-meta new";
+    } else if (game.bestTime > 0) {
+      resultMetaEl.textContent = `BEST ${formatTime(game.bestTime)}  (+${(game.finalTime - game.bestTime).toFixed(2)}s)${styleSuffix}`;
+      resultMetaEl.className = "result-meta";
+    } else {
+      resultMetaEl.textContent = `BEST —${styleSuffix}`;
       resultMetaEl.className = "result-meta";
     }
     btnNext.style.display = "none";
@@ -661,13 +764,13 @@ export function showResults(): void {
     resultMedalEl.className = m === "none" ? "result-medal" : `result-medal ${m}`;
     resultTimeEl.textContent = formatTime(game.finalTime);
     if (game.newBest) {
-      resultMetaEl.textContent = "NEW BEST TIME!";
+      resultMetaEl.textContent = `NEW BEST TIME!${styleSuffix}`;
       resultMetaEl.className = "result-meta new";
     } else if (game.bestTime > 0) {
-      resultMetaEl.textContent = `BEST ${formatTime(game.bestTime)}  (+${(game.finalTime - game.bestTime).toFixed(2)}s)`;
+      resultMetaEl.textContent = `BEST ${formatTime(game.bestTime)}  (+${(game.finalTime - game.bestTime).toFixed(2)}s)${styleSuffix}`;
       resultMetaEl.className = "result-meta";
     } else {
-      resultMetaEl.textContent = "BEST —";
+      resultMetaEl.textContent = `BEST —${styleSuffix}`;
       resultMetaEl.className = "result-meta";
     }
   }
@@ -722,5 +825,28 @@ export function syncHud(): void {
   if (sl !== lastSpeedline) {
     lastSpeedline = sl;
     speedlinesEl.style.opacity = sl;
+  }
+  const fl = hudActions.getFlow();
+  const showFlow = game.phase === "running" && fl.score > 0;
+  if (showFlow !== lastFlowVisible) {
+    lastFlowVisible = showFlow;
+    flowEl.className = showFlow ? "hud-flow visible" : "hud-flow";
+  }
+  if (showFlow) {
+    if (fl.score !== lastFlowScore) {
+      lastFlowScore = fl.score;
+      flowScoreEl.textContent = String(fl.score);
+    }
+    if (fl.combo !== lastFlowCombo) {
+      lastFlowCombo = fl.combo;
+      flowMultEl.textContent = `x${fl.combo}`;
+      flowMultEl.className = fl.combo >= 4 ? "hud-flow-mult hot" : "hud-flow-mult";
+    }
+    if (fl.labelSeq !== lastFlowSeq) {
+      lastFlowSeq = fl.labelSeq;
+      flowLabelEl.textContent = fl.label;
+      flowLabelEl.animate([{ opacity: 1, transform: "scale(1.12)" }, { opacity: 0.72, transform: "scale(1)" }], { duration: 240, easing: "ease-out" });
+    }
+    flowFillEl.style.width = `${Math.max(0, Math.min(100, fl.gauge * 100)).toFixed(1)}%`;
   }
 }

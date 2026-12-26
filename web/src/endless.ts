@@ -1,11 +1,14 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
+  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   Group,
   Mesh,
+  MeshBasicMaterial,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
+  Object3D,
   PlaneGeometry,
   Vector3,
 } from "three";
@@ -13,6 +16,7 @@ import { CenterSample, COURSE_STEP, sampleAt, trackPoint } from "../../src/track
 import { scene } from "./environment";
 import { loadTiledTexture, propsScene } from "./world";
 import { burst } from "./particles";
+import { getDailyThemeId, hashSeed, mulberry32 } from "./daily";
 
 const PALETTE = [0xf7ecd4, 0xf2683f, 0x2bb3c4, 0xffd152, 0x56d4a4, 0xa88ef0];
 
@@ -54,10 +58,22 @@ const coralMat = new MeshStandardMaterial({ color: 0xf2683f, metalness: 0.05, ro
 const postMat = new MeshPhysicalMaterial({ color: 0xfff1d6, roughness: 0.3, metalness: 0.0, emissive: 0xffe2b0, emissiveIntensity: 0.12 });
 const iceMat = new MeshPhysicalMaterial({ color: 0xbaf6ff, roughness: 0.08, metalness: 0.05, emissive: 0x45d4ff, emissiveIntensity: 0.35, transparent: true, opacity: 0.46, depthWrite: false });
 const iceGeo = new PlaneGeometry(0.62, 1.36);
+const tealMat = new MeshStandardMaterial({ color: 0x2bb3c4, metalness: 0.05, roughness: 0.34, emissive: 0x0a4a55, emissiveIntensity: 0.28 });
+const charcoalMat = new MeshStandardMaterial({ color: 0x27303c, metalness: 0.1, roughness: 0.45 });
+const whiteMat = new MeshStandardMaterial({ color: 0xfffaf0, metalness: 0.0, roughness: 0.4 });
+const crystalMat = new MeshPhysicalMaterial({ color: 0xb8f3ff, roughness: 0.08, metalness: 0.1, emissive: 0x38c9e0, emissiveIntensity: 0.55, transparent: true, opacity: 0.72, depthWrite: false });
+const updraftMat = new MeshBasicMaterial({ color: 0x9ef8ff, transparent: true, opacity: 0.42, depthWrite: false });
+const windStreakMat = new MeshBasicMaterial({ color: 0xdffbff, transparent: true, opacity: 0.36, depthWrite: false });
+const windStreakGeo = new BoxGeometry(0.055, 0.045, 0.62);
 
 type EndlessStar = { s: number; x: number; y: number; z: number; taken: boolean; obj: Group };
 type EndlessBumper = { x: number; y: number; z: number; radius: number; cd: number; pop: number; obj: Group };
 type EndlessRing = { s: number; x: number; y: number; z: number; radius: number; used: boolean; pop: number; obj: Group; spinner: Group };
+type EndlessSmash = { s: number; x: number; y: number; z: number; width: number; height: number; broken: boolean; obj: Group };
+type EndlessUpdraft = { s: number; x: number; y: number; z: number; radius: number; height: number; liftForce: number; rings: Object3D[]; phase: number };
+type EndlessCrosswind = { s0: number; s1: number; dir: 1 | -1; strength: number };
+type EndlessWindRibbon = { mesh: Mesh; baseX: number; baseY: number; baseZ: number; rx: number; rz: number; dir: 1 | -1; phase: number; speed: number };
+type EndlessCheckpoint = { index: number; s: number; lanternMat: MeshStandardMaterial; passed: boolean; flash: number };
 type EndlessSpan = { s0: number; s1: number };
 
 type Chunk = {
@@ -68,6 +84,10 @@ type Chunk = {
   stars: EndlessStar[];
   bumpers: EndlessBumper[];
   rings: EndlessRing[];
+  smashWalls: EndlessSmash[];
+  updrafts: EndlessUpdraft[];
+  crosswinds: EndlessCrosswind[];
+  windRibbons: EndlessWindRibbon[];
   boosts: EndlessSpan[];
   iceZones: EndlessSpan[];
   sampleStart: number;
@@ -92,7 +112,14 @@ let headS = 0;
 let chunkIdx = 0;
 let colorIdx = 0;
 let active = false;
+let isDailyMode = false;
+let rng: () => number = Math.random;
 let animTime = 0;
+export let dailyFinishS = 0;
+export let dailyCheckpoints: EndlessCheckpoint[] = [];
+const DAILY_TOTAL_CHUNKS = 11;
+const DAILY_STAR_CHUNKS = new Set([2, 4, 6, 8, 9]);
+const DAILY_CP_CHUNKS = new Set([4, 7]);
 
 const CHUNK_AHEAD = 105;
 const CHUNK_BEHIND = 28;
@@ -104,15 +131,21 @@ function findProp(name: string) {
   return n;
 }
 
-function dressProp(node: Group | ReturnType<typeof findProp>): void {
+function dressProp(node: Group | ReturnType<typeof findProp>, cpLampMat?: MeshStandardMaterial): void {
   node.traverse((o) => {
     if (!(o instanceof Mesh)) return;
     const n = o.name;
-    if (n.startsWith("star") || n.startsWith("bmRing") || n.startsWith("brOuter") || n.startsWith("sgCap")) o.material = goldMat;
+    if (n.startsWith("cpLamp") && cpLampMat) o.material = cpLampMat;
+    else if (n.startsWith("star") || n.startsWith("bmRing") || n.startsWith("brOuter") || n.startsWith("sgCap") || n.startsWith("finCap")) o.material = goldMat;
     else if (n.startsWith("brInner") || n.startsWith("chevron") || n.startsWith("sgLamp")) o.material = chevronMat;
-    else if (n.startsWith("bmBase")) o.material = brassMat;
-    else if (n.startsWith("bmCap") || n.startsWith("sgBase") || n.startsWith("sgBeam")) o.material = coralMat;
-    else if (n.startsWith("bmKnob") || n.startsWith("sgPost")) o.material = postMat;
+    else if (n.startsWith("bmBase") || n.startsWith("finBeam") || n.startsWith("smBase") || n.startsWith("smCap") || n.startsWith("smPost")) o.material = brassMat;
+    else if (n.startsWith("bmCap") || n.startsWith("sgBase") || n.startsWith("sgBeam") || n.startsWith("cpBase") || n.startsWith("cpBeam")) o.material = coralMat;
+    else if (n.startsWith("bmKnob") || n.startsWith("sgPost") || n.startsWith("cpPost") || n.startsWith("finPost")) o.material = postMat;
+    else if (n.startsWith("finBase")) o.material = tealMat;
+    else if (n.startsWith("finTileDark")) o.material = charcoalMat;
+    else if (n.startsWith("finTileLight")) o.material = whiteMat;
+    else if (n.startsWith("smPane")) o.material = crystalMat;
+    else if (n.startsWith("upRing")) o.material = updraftMat;
   });
 }
 
@@ -251,11 +284,13 @@ function makeArcPts(start: Vector3, theta: number, sweepDeg: number, radius: num
   return { pts, endTheta: theta + sweep };
 }
 
-function attachChunkProps(chunk: Chunk, isOpening: boolean, kind: "straight" | "turn" | "drop" | "gap"): void {
+function attachChunkProps(chunk: Chunk, isOpening: boolean, kind: "straight" | "turn" | "drop" | "gap", idx: number, isFinish: boolean): void {
   const starT = findProp("star");
   const chevT = findProp("chevron");
   const bmT = findProp("bumper");
   const brT = findProp("boostRing");
+  const smT = findProp("smashWall");
+  const upT = findProp("updraft");
 
   const diff = Math.min(1, chunk.s0 / 450);
 
@@ -268,9 +303,33 @@ function attachChunkProps(chunk: Chunk, isOpening: boolean, kind: "straight" | "
     chunk.group.add(sg);
   }
 
+  if (isFinish) {
+    const fs = Math.max(chunk.s0 + 1.5, chunk.s1 - 3.0);
+    dailyFinishS = fs;
+    const fin = findProp("finishArch").clone(true);
+    dressProp(fin);
+    const sm = sampleAt(endlessCourse, fs);
+    fin.position.copy(trackPoint(endlessCourse, fs, 0, 0));
+    fin.rotation.set(0, Math.atan2(-sm.tz, sm.tx), 0);
+    chunk.group.add(fin);
+    return;
+  }
+
+  if (isDailyMode && DAILY_CP_CHUNKS.has(idx)) {
+    const cs = chunk.s0 + 1.8;
+    const lm = new MeshStandardMaterial({ color: 0x37485c, metalness: 0.2, roughness: 0.35, emissive: 0x000000, emissiveIntensity: 0 });
+    const cp = findProp("checkpointGate").clone(true);
+    dressProp(cp, lm);
+    const sm = sampleAt(endlessCourse, cs);
+    cp.position.copy(trackPoint(endlessCourse, cs, 0, 0));
+    cp.rotation.set(0, Math.atan2(-sm.tz, sm.tx), 0);
+    chunk.group.add(cp);
+    dailyCheckpoints.push({ index: dailyCheckpoints.length + 1, s: cs, lanternMat: lm, passed: false, flash: 0 });
+  }
+
   if (!isOpening && kind !== "gap") {
     // Boost pads on drops & occasionally straights.
-    if (kind === "drop" || (kind === "straight" && Math.random() < 0.42)) {
+    if (kind === "drop" || (kind === "straight" && rng() < 0.42)) {
       const b0 = chunk.s0 + 1.4;
       const b1 = Math.min(chunk.s1 - 1.2, b0 + 3.4);
       if (b1 > b0 + 1.2) {
@@ -293,7 +352,7 @@ function attachChunkProps(chunk: Chunk, isOpening: boolean, kind: "straight" | "
     }
 
     // Ice zones on later chunks.
-    if ((kind === "turn" || kind === "straight") && chunk.s0 > 24 && Math.random() < 0.25 + diff * 0.18) {
+    if ((kind === "turn" || kind === "straight") && chunk.s0 > 24 && rng() < 0.25 + diff * 0.18) {
       const i0 = chunk.s0 + 1.0;
       const i1 = chunk.s1 - 1.0;
       if (i1 > i0 + 2.5) {
@@ -314,12 +373,12 @@ function attachChunkProps(chunk: Chunk, isOpening: boolean, kind: "straight" | "
     }
 
     // Curb-aligned bumpers (safe racing lane stays wide open!).
-    if (chunk.s0 > 18 && Math.random() < 0.45 + diff * 0.28) {
+    if (chunk.s0 > 18 && rng() < 0.45 + diff * 0.28) {
       const count = diff > 0.35 && chunk.s1 - chunk.s0 > 9 ? 2 : 1;
       for (let b = 0; b < count; b += 1) {
         const bs = chunk.s0 + 3.0 + b * 4.5;
         if (bs >= chunk.s1 - 1.4) continue;
-        const side = Math.random() < 0.5 ? -0.33 : 0.33;
+        const side = rng() < 0.5 ? -0.33 : 0.33;
         const p = trackPoint(endlessCourse, bs, side, 0);
         const obj = new Group();
         const model = bmT.clone(true);
@@ -331,10 +390,54 @@ function attachChunkProps(chunk: Chunk, isOpening: boolean, kind: "straight" | "
       }
     }
 
-    // Collectible stars.
-    if (Math.random() < 0.65) {
+    // Morph props: breakable Lead smash walls & crosswinds on straights/turns.
+    if ((kind === "straight" || kind === "drop") && chunk.s0 > 12 && (isDailyMode ? idx === 3 || idx === 8 : rng() < 0.22 + diff * 0.12)) {
+      const ws = (chunk.s0 + chunk.s1) * 0.5 + 1.4;
+      if (ws < chunk.s1 - 1.5) {
+        const lat = isDailyMode ? 0 : (rng() - 0.5) * 0.2;
+        const width = 0.82;
+        const height = 1.05;
+        const wp = trackPoint(endlessCourse, ws, lat, 0);
+        const sm = sampleAt(endlessCourse, ws);
+        const obj = new Group();
+        const body = smT.clone(true);
+        dressProp(body);
+        obj.add(body);
+        obj.position.copy(wp);
+        obj.rotation.set(0, Math.atan2(-sm.tz, sm.tx), 0);
+        obj.scale.set(1, height / 1.15, width);
+        chunk.group.add(obj);
+        chunk.smashWalls.push({ s: ws, x: wp.x, y: wp.y, z: wp.z, width, height, broken: false, obj });
+      }
+    }
+
+    if ((kind === "straight" || kind === "turn") && chunk.s0 > 14 && (isDailyMode ? idx === 5 || idx === 7 : rng() < 0.2)) {
+      const s0 = chunk.s0 + 1.2;
+      const s1 = chunk.s1 - 1.2;
+      if (s1 > s0 + 2.5) {
+        const dir: 1 | -1 = rng() < 0.5 ? 1 : -1;
+        const strength = 5.4 + diff * 2.0;
+        chunk.crosswinds.push({ s0, s1, dir, strength });
+        const count = Math.max(3, Math.min(7, Math.round((s1 - s0) * 0.6)));
+        for (let k = 0; k < count; k += 1) {
+          const rs = s0 + ((k + 0.5) / count) * (s1 - s0);
+          const sm = sampleAt(endlessCourse, rs);
+          const fl = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+          const rx = -sm.tz / fl;
+          const rz = sm.tx / fl;
+          const mesh = new Mesh(windStreakGeo, windStreakMat);
+          mesh.rotation.set(0, Math.atan2(-sm.tz, sm.tx), 0);
+          chunk.group.add(mesh);
+          chunk.windRibbons.push({ mesh, baseX: sm.x, baseY: sm.y + 0.45, baseZ: sm.z, rx, rz, dir, phase: k * 0.63 + idx * 1.4, speed: 1.45 + (k % 3) * 0.22 });
+        }
+      }
+    }
+
+    // Collectible stars (exactly 5 spread cleanly in Daily; random in Endless).
+    const wantStar = isDailyMode ? DAILY_STAR_CHUNKS.has(idx) : rng() < 0.65;
+    if (wantStar) {
       const ss = (chunk.s0 + chunk.s1) * 0.5;
-      const lat = kind === "turn" ? (Math.random() < 0.5 ? -0.32 : 0.32) : 0;
+      const lat = kind === "turn" ? (rng() < 0.5 ? -0.32 : 0.32) : 0;
       const p = trackPoint(endlessCourse, ss, lat, 0.78);
       const obj = new Group();
       const coin = starT.clone(true);
@@ -347,7 +450,7 @@ function attachChunkProps(chunk: Chunk, isOpening: boolean, kind: "straight" | "
     }
   }
 
-  // Aerial boost ring right over gaps!
+  // Aerial boost ring + Bubble updraft right over gaps (plus Daily star if scheduled on this chunk)!
   if (kind === "gap") {
     const midS = (chunk.s0 + chunk.s1) * 0.5;
     const p = trackPoint(endlessCourse, midS, 0, 1.35);
@@ -362,19 +465,53 @@ function attachChunkProps(chunk: Chunk, isOpening: boolean, kind: "straight" | "
     obj.rotation.set(0, Math.atan2(-sm.tz, sm.tx), 0);
     chunk.group.add(obj);
     chunk.rings.push({ s: midS, x: p.x, y: p.y, z: p.z, radius: 1.08, used: false, pop: 0, obj, spinner });
+
+    if (isDailyMode && DAILY_STAR_CHUNKS.has(idx)) {
+      const sp = trackPoint(endlessCourse, midS, 0, 1.35);
+      const sObj = new Group();
+      const coin = starT.clone(true);
+      dressProp(coin);
+      coin.rotation.x = -Math.PI / 2;
+      sObj.add(coin);
+      sObj.position.copy(sp);
+      chunk.group.add(sObj);
+      chunk.stars.push({ s: midS, x: sp.x, y: sp.y, z: sp.z, taken: false, obj: sObj });
+    }
+
+    if (isDailyMode || rng() < 0.55) {
+      const upPos = trackPoint(endlessCourse, midS, 0, -0.35);
+      const col = upT.clone(true);
+      dressProp(col);
+      const rings: Object3D[] = [];
+      for (let k = 0; k < 3; k += 1) {
+        const r = col.getObjectByName(`upRing${k}`);
+        if (r) rings.push(r);
+      }
+      const upObj = new Group();
+      upObj.add(col);
+      upObj.position.copy(upPos);
+      upObj.scale.set(1.15, 1, 1.15);
+      chunk.group.add(upObj);
+      chunk.updrafts.push({ s: midS, x: upPos.x, y: upPos.y, z: upPos.z, radius: 1.25, height: 3.6, liftForce: 19.5, rings, phase: idx * 0.9 });
+    }
   }
 }
 
 function spawnNextChunk(): void {
   const isOpening = chunkIdx === 0;
+  const isFinish = isDailyMode && chunkIdx === DAILY_TOTAL_CHUNKS - 1;
   const diff = Math.min(1, headS / 450);
   let kind: "straight" | "turn" | "drop" | "gap" = "straight";
-  if (!isOpening) {
-    const r = Math.random();
-    if (r < 0.24 + diff * 0.08) kind = "turn";
-    else if (r < 0.52) kind = "drop";
-    else if (r < 0.76 && chunkIdx >= 2) kind = "gap";
-    else kind = "straight";
+  if (!isOpening && !isFinish) {
+    if (isDailyMode && chunkIdx === 3) kind = "straight";
+    else if (isDailyMode && chunkIdx === 6) kind = "gap";
+    else {
+      const r = rng();
+      if (r < 0.24 + diff * 0.08) kind = "turn";
+      else if (r < 0.52) kind = "drop";
+      else if (r < 0.76 && chunkIdx >= 2) kind = "gap";
+      else kind = "straight";
+    }
   }
 
   const s0 = headS;
@@ -385,8 +522,8 @@ function spawnNextChunk(): void {
   let endPos = headPos.clone();
 
   if (kind === "straight" || kind === "drop") {
-    const len = isOpening ? 11 : kind === "drop" ? 10 + Math.random() * 4 : 8 + Math.random() * 5;
-    const dy = isOpening ? -0.4 : kind === "drop" ? -(2.2 + diff * 1.4) : -(0.5 + Math.random() * 0.8);
+    const len = isOpening ? 11 : isFinish ? 10 : kind === "drop" ? 10 + rng() * 4 : 8 + rng() * 5;
+    const dy = isOpening ? -0.4 : isFinish ? -0.25 : kind === "drop" ? -(2.2 + diff * 1.4) : -(0.5 + rng() * 0.8);
     const pts = makeStraightPts(headPos, headTheta, len, dy, kind === "drop" ? "smooth" : "linear");
     const built = buildFlumeMeshAndCollider(pts, colorIdx++);
     group.add(built.mesh);
@@ -396,10 +533,10 @@ function spawnNextChunk(): void {
     headS = seg.endS;
     endPos = pts[pts.length - 1].clone();
   } else if (kind === "turn") {
-    const sign = Math.random() < 0.5 ? 1 : -1;
-    const sweep = sign * (30 + Math.random() * (18 + diff * 18));
-    const radius = 6.2 + Math.random() * 2.0;
-    const dy = -(0.7 + Math.random() * 0.9);
+    const sign = rng() < 0.5 ? 1 : -1;
+    const sweep = sign * (30 + rng() * (18 + diff * 18));
+    const radius = 6.2 + rng() * 2.0;
+    const dy = -(0.7 + rng() * 0.9);
     const arc = makeArcPts(headPos, headTheta, sweep, radius, dy);
     const built = buildFlumeMeshAndCollider(arc.pts, colorIdx++);
     group.add(built.mesh);
@@ -448,12 +585,16 @@ function spawnNextChunk(): void {
     stars: [],
     bumpers: [],
     rings: [],
+    smashWalls: [],
+    updrafts: [],
+    crosswinds: [],
+    windRibbons: [],
     boosts: [],
     iceZones: [],
     sampleStart,
     sampleCount: endlessCourse.samples.length - sampleStart,
   };
-  attachChunkProps(chunk, isOpening, kind);
+  attachChunkProps(chunk, isOpening, kind, chunkIdx, isFinish);
   endlessRoot.add(group);
   chunks.push(chunk);
   chunkIdx += 1;
@@ -474,6 +615,11 @@ function disposeChunk(ch: Chunk): void {
 
 export function clearEndless(): void {
   active = false;
+  isDailyMode = false;
+  rng = Math.random;
+  dailyFinishS = 0;
+  for (const cp of dailyCheckpoints) cp.lanternMat.dispose();
+  dailyCheckpoints = [];
   endlessRoot.visible = false;
   while (chunks.length > 0) disposeChunk(chunks.pop()!);
   endlessCourse.samples.length = 0;
@@ -484,6 +630,8 @@ export function initEndless(world: RAPIER.World): void {
   clearEndless();
   physicsWorld = world;
   active = true;
+  isDailyMode = false;
+  rng = Math.random;
   endlessRoot.visible = true;
   headPos.set(0, 15, 0);
   headTheta = 0;
@@ -494,13 +642,73 @@ export function initEndless(world: RAPIER.World): void {
   while (headS < CHUNK_AHEAD) spawnNextChunk();
 }
 
+export function initDaily(world: RAPIER.World, dateKey: string): { finishS: number; themeId: string; starsTotal: number } {
+  clearEndless();
+  physicsWorld = world;
+  active = true;
+  isDailyMode = true;
+  rng = mulberry32(hashSeed(`skyrail-daily:${dateKey}`));
+  endlessRoot.visible = true;
+  headPos.set(0, 15, 0);
+  headTheta = 0;
+  headS = 0;
+  chunkIdx = 0;
+  colorIdx = 0;
+  dailyFinishS = 0;
+  for (const cp of dailyCheckpoints) cp.lanternMat.dispose();
+  dailyCheckpoints = [];
+  endlessCourse.samples.push({ s: 0, x: 0, y: 15, z: 0, tx: 1, ty: 0, tz: 0 });
+  for (let i = 0; i < DAILY_TOTAL_CHUNKS; i += 1) spawnNextChunk();
+  return {
+    finishS: dailyFinishS > 0 ? dailyFinishS : headS - 3,
+    themeId: getDailyThemeId(dateKey),
+    starsTotal: DAILY_STAR_CHUNKS.size,
+  };
+}
+
+export function resetDailyFeatures(): void {
+  for (const ch of chunks) {
+    for (const st of ch.stars) { st.taken = false; st.obj.visible = true; }
+    for (const bm of ch.bumpers) { bm.cd = 0; bm.pop = 0; bm.obj.scale.setScalar(1); }
+    for (const rg of ch.rings) { rg.used = false; rg.pop = 0; rg.obj.scale.setScalar(1); }
+    for (const sm of ch.smashWalls) { sm.broken = false; sm.obj.visible = true; }
+  }
+  for (const cp of dailyCheckpoints) {
+    cp.passed = false;
+    cp.flash = 0;
+    cp.lanternMat.color.setHex(0x37485c);
+    cp.lanternMat.emissive.setHex(0x000000);
+    cp.lanternMat.emissiveIntensity = 0;
+  }
+}
+
+export function resetEndlessMorphProps(): void {
+  for (const ch of chunks) {
+    for (const rg of ch.rings) { rg.used = false; }
+    for (const sm of ch.smashWalls) { sm.broken = false; sm.obj.visible = true; }
+  }
+}
+
+export function markDailyCheckpoint(index: number): void {
+  const cp = dailyCheckpoints[index - 1];
+  if (!cp) return;
+  cp.passed = true;
+  cp.flash = 1;
+  cp.lanternMat.color.setHex(0xffd76a);
+  cp.lanternMat.emissive.setHex(0xffb020);
+  const p = trackPoint(endlessCourse, cp.s, 0, 1.2);
+  burst(p.x, p.y, p.z, 14, 0xffe27a, 0xffffff, 2.0, 4.6, 0.32, 0.68, 0.28, 0, -2.0, 2.2);
+}
+
 export function updateEndless(progressS: number, dt: number): void {
   if (!active) return;
   animTime += dt;
-  while (headS < progressS + CHUNK_AHEAD) spawnNextChunk();
-  while (chunks.length > 2 && chunks[0].s1 < progressS - CHUNK_BEHIND) {
-    const old = chunks.shift()!;
-    disposeChunk(old);
+  if (!isDailyMode) {
+    while (headS < progressS + CHUNK_AHEAD) spawnNextChunk();
+    while (chunks.length > 2 && chunks[0].s1 < progressS - CHUNK_BEHIND) {
+      const old = chunks.shift()!;
+      disposeChunk(old);
+    }
   }
   for (const ch of chunks) {
     for (let i = 0; i < ch.stars.length; i += 1) {
@@ -523,6 +731,29 @@ export function updateEndless(progressS: number, dt: number): void {
         rg.pop = Math.max(0, rg.pop - dt * 3.2);
         rg.obj.scale.setScalar(1 + Math.sin(rg.pop * Math.PI) * 0.32);
       }
+    }
+    for (const up of ch.updrafts) {
+      for (let k = 0; k < up.rings.length; k += 1) {
+        const r = up.rings[k];
+        const cyc = (animTime * 0.85 + up.phase + k / up.rings.length) % 1;
+        r.position.y = cyc * up.height;
+        const sc = 0.72 + Math.sin(cyc * Math.PI) * 0.34;
+        r.scale.set(sc, 1, sc);
+      }
+    }
+    for (const wr of ch.windRibbons) {
+      const cyc = (animTime * wr.speed + wr.phase) % 1;
+      const lat = (cyc * 2 - 1) * 1.35 * wr.dir;
+      const y = wr.baseY + Math.sin(animTime * 2.2 + wr.phase) * 0.14;
+      wr.mesh.position.set(wr.baseX + wr.rx * lat, y, wr.baseZ + wr.rz * lat);
+      const pulse = Math.sin(cyc * Math.PI);
+      wr.mesh.scale.set(1, 1, 0.5 + pulse * 0.9);
+    }
+  }
+  for (const cp of dailyCheckpoints) {
+    if (cp.passed) {
+      if (cp.flash > 0) cp.flash = Math.max(0, cp.flash - dt * 1.8);
+      cp.lanternMat.emissiveIntensity = 1.2 + 0.35 * Math.sin(animTime * 5.0) + cp.flash * 2.0;
     }
   }
 }
@@ -585,6 +816,57 @@ export function checkEndlessPickups(
         rg.pop = 1;
         burst(rg.x, rg.y, rg.z, 22, 0x6ff2ff, 0x2f7dff, 2.6, 5.6, 0.28, 0.56, 0.28, 0, 0.4, 2.6);
         onRing(rg.s);
+      }
+    }
+  }
+}
+
+export function checkEndlessMorphProps(
+  pos: Vector3,
+  progressS: number,
+  activeForm: "glass" | "lead" | "bubble",
+  marbleRadius: number,
+  onUpdraft: (liftForce: number) => void,
+  onCrosswind: (dir: 1 | -1, strength: number) => void,
+  onSmashBreak: (s: number, x: number, y: number, z: number) => void,
+  onSmashBounce: (s: number, x: number, y: number, z: number, width: number, height: number) => void,
+): void {
+  for (const ch of chunks) {
+    if (progressS < ch.s0 - 3 || progressS > ch.s1 + 3) continue;
+    for (const up of ch.updrafts) {
+      const dx = pos.x - up.x;
+      const dz = pos.z - up.z;
+      if (dx * dx + dz * dz < up.radius * up.radius && pos.y >= up.y - 0.5 && pos.y <= up.y + up.height) {
+        onUpdraft(up.liftForce);
+      }
+    }
+    for (const cw of ch.crosswinds) {
+      if (progressS >= cw.s0 && progressS <= cw.s1) {
+        onCrosswind(cw.dir, cw.strength);
+      }
+    }
+    for (const wall of ch.smashWalls) {
+      if (wall.broken) continue;
+      const sm = sampleAt(endlessCourse, wall.s);
+      const fl = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+      const fx = sm.tx / fl;
+      const fz = sm.tz / fl;
+      const rx = -fz;
+      const rz = fx;
+      const dx = pos.x - wall.x;
+      const dy = pos.y - wall.y;
+      const dz = pos.z - wall.z;
+      const along = dx * fx + dz * fz;
+      const across = dx * rx + dz * rz;
+      if (Math.abs(along) < marbleRadius + 0.09 && Math.abs(across) < wall.width * 0.5 + marbleRadius * 0.6 && dy > -0.1 && dy < wall.height) {
+        if (activeForm === "lead") {
+          wall.broken = true;
+          wall.obj.visible = false;
+          burst(wall.x, wall.y + 0.55, wall.z, 26, 0xb8f3ff, 0xffffff, 2.8, 6.8, 0.32, 0.72, 0.28, 0.04, -6.5, 1.4, 1.2);
+          onSmashBreak(wall.s, wall.x, wall.y, wall.z);
+        } else {
+          onSmashBounce(wall.s, wall.x, wall.y, wall.z, wall.width, wall.height);
+        }
       }
     }
   }

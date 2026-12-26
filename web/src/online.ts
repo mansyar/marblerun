@@ -66,7 +66,7 @@ export async function submitRun(payload: {
   stars: number;
   falls: number;
   ghost?: { frames: number[]; splits: number[] };
-}): Promise<{ id: string; ghostId: string | null; rank: number } | null> {
+}): Promise<{ id: string; ghostId: string | null; rank: number; keptBest?: boolean } | null> {
   try {
     const res = await fetch("/api/runs", {
       method: "POST",
@@ -74,7 +74,7 @@ export async function submitRun(payload: {
       body: JSON.stringify(payload),
     });
     if (!res.ok) return null;
-    return (await res.json()) as { id: string; ghostId: string | null; rank: number };
+    return (await res.json()) as { id: string; ghostId: string | null; rank: number; keptBest?: boolean };
   } catch {
     return null;
   }
@@ -126,7 +126,7 @@ export function parseShareParams(): { course?: string; mode?: GameMode; ghost?: 
     const sp = new URLSearchParams(window.location.search);
     const course = sp.get("course") ?? undefined;
     const m = sp.get("mode");
-    const mode = m === "classic" || m === "stars" || m === "mirror" ? m : undefined;
+    const mode = m === "classic" || m === "stars" || m === "mirror" || m === "daily" ? m : undefined;
     const ghost = sp.get("ghost") ?? undefined;
     return { course, mode, ghost };
   } catch {

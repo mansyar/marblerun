@@ -305,6 +305,8 @@ export function unlockAudio(): void {
     clips.set("morph_lead", makeBuf(ctx, 0.24, r, (t) => sweep(t, 0, 0.16, 210, 68, 0.52, 0) + note(t, 0.01, 320, 0.08, 2, 0.16)));
     clips.set("morph_bubble", makeBuf(ctx, 0.24, r, (t) => sweep(t, 0, 0.18, 340, 1180, 0.34, 0) + note(t, 0.04, 1480, 0.1, 0, 0.2)));
     clips.set("smash", makeBuf(ctx, 0.42, r, (t) => sweep(t, 0, 0.14, 240, 52, 0.65, 0) + noise(t, 0, 0.22, 0.52, 2) + note(t, 0.01, 1420, 0.1, 3, 0.24) + note(t, 0.04, 1960, 0.14, 0, 0.22) + note(t, 0.08, 2480, 0.12, 0, 0.16)));
+    clips.set("slam", makeBuf(ctx, 0.34, r, (t) => sweep(t, 0, 0.16, 190, 44, 0.72, 0) + noise(t, 0, 0.1, 0.34, 3) + note(t, 0.015, 420, 0.12, 2, 0.18)));
+    clips.set("flow", makeBuf(ctx, 0.26, r, (t) => note(t, 0, 1046.5, 0.085, 3, 0.24) + note(t, 0.045, 1396.91, 0.11, 0, 0.2)));
     clips.set("achievement", makeBuf(ctx, 0.9, r, (t) => note(t, 0, 783.99, 0.24, 3, 0.26) + note(t, 0.08, 987.77, 0.24, 3, 0.26) + note(t, 0.16, 1174.66, 0.28, 3, 0.28) + note(t, 0.26, 1567.98, 0.45, 0, 0.24)));
 
     const ladder = [0, 2, 4, 7, 9];
@@ -444,6 +446,8 @@ export const spring = () => play("spring", 0.54, 0.96 + Math.random() * 0.08);
 export const bonk = () => play("bonk", 0.56, 0.92 + Math.random() * 0.14);
 export const ring = () => play("ring", 0.6);
 export const smash = () => play("smash", 0.72, 0.95 + Math.random() * 0.1);
+export const slam = () => play("slam", 0.68, 0.95 + Math.random() * 0.08);
+export const flowChime = (combo: number) => play("flow", 0.44, 0.92 + Math.min(5, Math.max(1, combo)) * 0.11);
 export const morph = (form: "glass" | "lead" | "bubble") => play(`morph_${form}`, 0.56);
 export const achievement = () => play("achievement", 0.62);
 export const finish = (m: MedalKind) => play(`fanfare_${m}`, 0.65);

@@ -18,6 +18,10 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: "crystal_breaker", title: "Crystal Breaker", desc: "Shatter a smash wall as Lead" },
   { id: "sky_soarer", title: "Sky Soarer", desc: "Ride an updraft as Bubble" },
   { id: "windmaster", title: "Windmaster", desc: "Finish Windworks" },
+  { id: "daily_runner", title: "Daily Spark", desc: "Finish a Daily Challenge" },
+  { id: "streak_3", title: "On A Roll", desc: "Hit a 3-day Daily streak" },
+  { id: "flow_x5", title: "In The Zone", desc: "Reach a x5 Flow combo" },
+  { id: "slope_slammer", title: "Heavy Drop", desc: "Land a Lead Slope Slam" },
   { id: "gold_rush", title: "Gold Rush", desc: "Earn 3 Gold medals" },
   { id: "platinum_ace", title: "Skyrail Legend", desc: "Earn a Platinum medal" },
 ];

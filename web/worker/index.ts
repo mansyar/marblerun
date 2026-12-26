@@ -29,8 +29,16 @@ const VALID_COURSES = new Set([
   "windworks",
   "endless",
 ]);
-const VALID_MODES = new Set(["classic", "stars", "mirror", "endless"]);
+const VALID_MODES = new Set(["classic", "stars", "mirror", "endless", "daily"]);
 const VALID_SKINS = new Set(["cobalt", "ember", "jade", "opal", "obsidian", "solar", "aurora"]);
+const DAILY_ID_RE = /^daily:\d{4}-\d{2}-\d{2}$/;
+
+function isValidCourseForMode(course: string, mode: string): boolean {
+  if (!VALID_MODES.has(mode)) return false;
+  if (mode === "daily") return DAILY_ID_RE.test(course);
+  if (mode === "endless") return course === "endless";
+  return VALID_COURSES.has(course) && course !== "endless";
+}
 
 const MAX_BODY_BYTES = 65536;
 const MAX_FRAMES = 900 * 7;
@@ -75,12 +83,12 @@ async function handleLeaderboard(url: URL, env: Env): Promise<Response> {
   const limitRaw = Number(url.searchParams.get("limit") ?? 20);
   const limit = Math.max(1, Math.min(50, Number.isFinite(limitRaw) ? Math.floor(limitRaw) : 20));
 
-  if (!VALID_COURSES.has(course) || !VALID_MODES.has(mode)) {
+  const queryCourse = mode === "endless" ? "endless" : course;
+  if (!isValidCourseForMode(queryCourse, mode)) {
     return json({ error: "Invalid course or mode" }, 400);
   }
 
   const order = mode === "endless" ? "DESC" : "ASC";
-  const queryCourse = mode === "endless" ? "endless" : course;
   const stmt = env.DB.prepare(
     `SELECT id, name, skin, value, stars, falls, ghost_id AS ghostId, created_at AS createdAt
      FROM runs
@@ -99,7 +107,7 @@ async function handleSwarm(url: URL, env: Env): Promise<Response> {
   const limitRaw = Number(url.searchParams.get("limit") ?? 12);
   const limit = Math.max(1, Math.min(16, Number.isFinite(limitRaw) ? Math.floor(limitRaw) : 12));
 
-  if (!VALID_COURSES.has(course) || !VALID_MODES.has(mode) || mode === "endless") {
+  if (!isValidCourseForMode(course, mode) || mode === "endless") {
     return json({ course, mode, swarm: [] }, 200, "public, max-age=60");
   }
 
@@ -195,7 +203,7 @@ async function handlePostRun(request: Request, env: Env): Promise<Response> {
   const stars = Math.floor(Number(body.stars));
   const falls = Math.floor(Number(body.falls));
 
-  if (!VALID_COURSES.has(courseId) || !VALID_MODES.has(mode)) {
+  if (!isValidCourseForMode(courseId, mode)) {
     return json({ error: "Invalid course or mode" }, 400);
   }
   if (!Number.isFinite(value) || !Number.isFinite(stars) || !Number.isFinite(falls)) {
@@ -213,7 +221,34 @@ async function handlePostRun(request: Request, env: Env): Promise<Response> {
   }
 
   const now = Date.now();
-  const runId = makeId(10);
+  const roundedVal = mode === "endless" ? Math.floor(value) : Math.round(value * 1000) / 1000;
+  const cmp = mode === "endless" ? ">" : "<";
+
+  // Dedupe guard: keep one personal-best row per (course_id, mode, name) to prevent leaderboard spam & D1 bloat.
+  const existing = await env.DB.prepare(
+    `SELECT id, value, ghost_id AS ghostId
+     FROM runs
+     WHERE course_id = ? AND mode = ? AND name = ?
+     ORDER BY value ${mode === "endless" ? "DESC" : "ASC"}, created_at ASC
+     LIMIT 1`,
+  )
+    .bind(courseId, mode, name)
+    .first<{ id: string; value: number; ghostId: string | null }>();
+
+  const existingIsBetterOrEqual =
+    existing !== null && (mode === "endless" ? roundedVal <= existing.value : roundedVal >= existing.value);
+
+  if (existing && existingIsBetterOrEqual) {
+    const rankRow = await env.DB.prepare(
+      `SELECT COUNT(*) AS better FROM runs WHERE course_id = ? AND mode = ? AND value ${cmp} ?`,
+    )
+      .bind(courseId, mode, existing.value)
+      .first<{ better: number }>();
+    const rank = (Number(rankRow?.better) || 0) + 1;
+    return json({ id: existing.id, ghostId: existing.ghostId, rank, value: existing.value, name, keptBest: true }, 200);
+  }
+
+  const runId = existing ? existing.id : makeId(10);
   let ghostId: string | null = null;
   const stmts: D1PreparedStatement[] = [];
 
@@ -231,17 +266,30 @@ async function handlePostRun(request: Request, env: Env): Promise<Response> {
     }
   }
 
-  const roundedVal = mode === "endless" ? Math.floor(value) : Math.round(value * 1000) / 1000;
-  stmts.push(
-    env.DB.prepare(
-      `INSERT INTO runs (id, course_id, mode, name, skin, value, stars, falls, ghost_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(runId, courseId, mode, name, skin, roundedVal, stars, falls, ghostId, now),
-  );
+  if (existing) {
+    const nextGhostId = ghostId ?? existing.ghostId;
+    stmts.push(
+      env.DB.prepare(
+        `UPDATE runs
+         SET skin = ?, value = ?, stars = ?, falls = ?, ghost_id = ?, created_at = ?
+         WHERE id = ?`,
+      ).bind(skin, roundedVal, stars, falls, nextGhostId, now, existing.id),
+    );
+    if (ghostId && existing.ghostId) {
+      stmts.push(env.DB.prepare(`DELETE FROM ghosts WHERE id = ?`).bind(existing.ghostId));
+    }
+    ghostId = nextGhostId;
+  } else {
+    stmts.push(
+      env.DB.prepare(
+        `INSERT INTO runs (id, course_id, mode, name, skin, value, stars, falls, ghost_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(runId, courseId, mode, name, skin, roundedVal, stars, falls, ghostId, now),
+    );
+  }
 
   await env.DB.batch(stmts);
 
-  const cmp = mode === "endless" ? ">" : "<";
   const rankRow = await env.DB.prepare(
     `SELECT COUNT(*) AS better FROM runs WHERE course_id = ? AND mode = ? AND value ${cmp} ?`,
   )
@@ -249,7 +297,7 @@ async function handlePostRun(request: Request, env: Env): Promise<Response> {
     .first<{ better: number }>();
 
   const rank = (Number(rankRow?.better) || 0) + 1;
-  return json({ id: runId, ghostId, rank, value: roundedVal, name }, 201);
+  return json({ id: runId, ghostId, rank, value: roundedVal, name, keptBest: false }, existing ? 200 : 201);
 }
 
 export default {
