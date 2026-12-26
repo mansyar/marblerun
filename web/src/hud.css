@@ -310,6 +310,10 @@
   backdrop-filter: blur(8px);
   box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.52), 0 0.25rem 0.8rem rgba(6, 26, 62, 0.35);
   transition: opacity 0.25s ease, transform 0.12s ease;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 .hud-morph-pill:active { transform: scale(0.93); }
 
@@ -327,10 +331,12 @@
   pointer-events: none;
 }
 
+/* Place right above the right-thumb JUMP/BRAKE cluster for natural mid-air swaps. */
 #hud.has-touch .hud-morph-pill {
-  left: max(var(--edge-inset), env(safe-area-inset-left));
-  bottom: auto;
-  top: calc(max(var(--edge-inset), env(safe-area-inset-top)) + 4.4rem);
+  left: auto;
+  right: max(1.2rem, env(safe-area-inset-right));
+  bottom: calc(max(1.2rem, env(safe-area-inset-bottom)) + clamp(4.4rem, 13.5vw, 5.4rem) + 0.75rem);
+  padding: 0.48rem 1.0rem 0.48rem 0.55rem;
 }
 
 /* ---------- Transient overlays ---------- */

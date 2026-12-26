@@ -91,9 +91,13 @@ let respawnGrace = 0;
 let finishHold = 0;
 let steerSmooth = 0;
 let lowBlend = 0;
+let hitstopT = 0;
+let inUpdraftNow = false;
+let updraftBlend = 0;
 let morphCooldown = 0;
 let smashWarnCooldown = 0;
 let shadowDist: number | undefined = undefined;
+const shadowNormal = new Vector3(0, 1, 0);
 const TMP_FWD = new Vector3();
 const TMP_RIGHT = new Vector3();
 let runPhaseTime = 0;
@@ -265,6 +269,9 @@ function doRespawn(fell: boolean): void {
     placeMarble(s, 1.7, MARBLE_RADIUS + 0.07);
     snapCamera();
     respawnGrace = 0.35;
+    hitstopT = 0;
+    inUpdraftNow = false;
+    updraftBlend = 0;
     jumpBuffer = 0;
     airTime = 0;
     for (let i = 0; i < ringUsed.length; i += 1) {
@@ -324,6 +331,9 @@ function beginCountdown(): void {
     smashWarnCooldown = 0;
     applyMorph("glass", true);
     boostFlash = 0;
+    hitstopT = 0;
+    inUpdraftNow = false;
+    updraftBlend = 0;
     jumpBuffer = 0;
     airTime = 0;
     grounded = true;
@@ -365,6 +375,9 @@ export function returnToTitle(): void {
     hasPausedPose = false;
     hud.hidePause();
     game.phase = "title";
+    hitstopT = 0;
+    inUpdraftNow = false;
+    updraftBlend = 0;
     applyMorph("glass", true);
     fx.resetFeatures();
     ghost.hideGhost();
@@ -455,6 +468,10 @@ export function fixedUpdate(dt: number): void {
         }
         return;
     }
+    if (hitstopT > 0) {
+        hitstopT = Math.max(0, hitstopT - dt);
+        return;
+    }
     body.resetForces(true);
 
     const c = currentCourse();
@@ -465,15 +482,23 @@ export function fixedUpdate(dt: number): void {
     // Ground probe: straight down plus angled left/right rays so banking on curved walls
     // (like the half-pipe spiral) still registers true rolling contact.
     const rayLen = MARBLE_RADIUS + 0.14;
-    const hitDown = world.castRay(
+    const hitDownInfo = world.castRayAndGetNormal(
         { origin: { x: pos.x, y: pos.y, z: pos.z }, dir: { x: 0, y: -1, z: 0 } },
-        rayLen,
+        7.5,
         true,
         QueryFilterFlags.EXCLUDE_SENSORS,
         undefined,
         marbleCollider,
     );
-    const hitLeft = hitDown === undefined
+    const hitDown = hitDownInfo !== undefined && hitDownInfo.timeOfImpact <= rayLen;
+    if (hitDownInfo !== undefined) {
+        shadowDist = hitDownInfo.timeOfImpact;
+        shadowNormal.set(hitDownInfo.normal.x, hitDownInfo.normal.y, hitDownInfo.normal.z);
+    } else {
+        shadowDist = undefined;
+        shadowNormal.set(0, 1, 0);
+    }
+    const hitLeft = !hitDown
         ? world.castRay(
               { origin: { x: pos.x, y: pos.y, z: pos.z }, dir: { x: -RIGHT.x * 0.6, y: -0.8, z: -RIGHT.z * 0.6 } },
               rayLen,
@@ -483,7 +508,7 @@ export function fixedUpdate(dt: number): void {
               marbleCollider,
           )
         : undefined;
-    const hitRight = hitDown === undefined && hitLeft === undefined
+    const hitRight = !hitDown && hitLeft === undefined
         ? world.castRay(
               { origin: { x: pos.x, y: pos.y, z: pos.z }, dir: { x: RIGHT.x * 0.6, y: -0.8, z: RIGHT.z * 0.6 } },
               rayLen,
@@ -494,20 +519,7 @@ export function fixedUpdate(dt: number): void {
           )
         : undefined;
     const wasGrounded = grounded;
-    grounded = hitDown !== undefined || hitLeft !== undefined || hitRight !== undefined;
-    if (hitDown !== undefined) {
-        shadowDist = hitDown.timeOfImpact;
-    } else {
-        const shHit = world.castRay(
-            { origin: { x: pos.x, y: pos.y, z: pos.z }, dir: { x: 0, y: -1, z: 0 } },
-            7.5,
-            true,
-            QueryFilterFlags.EXCLUDE_SENSORS,
-            undefined,
-            marbleCollider,
-        );
-        shadowDist = shHit !== undefined ? shHit.timeOfImpact : undefined;
-    }
+    grounded = hitDown || hitLeft !== undefined || hitRight !== undefined;
     if (grounded) {
         if (!wasGrounded && airTime > 0.16) {
             landedImpact = Math.min(1, airTime / 0.5);
@@ -672,12 +684,14 @@ export function fixedUpdate(dt: number): void {
     }
 
     // Updraft columns: strongly lift Bubble, gently float Glass, barely affect Lead.
+    inUpdraftNow = false;
     const updraftMult = activeForm === "bubble" ? 1.08 : activeForm === "glass" ? 0.24 : 0.03;
     for (let u = 0; u < c.updrafts.length; u += 1) {
         const up = c.updrafts[u]!;
         const dx = pos.x - up.x;
         const dz = pos.z - up.z;
         if (dx * dx + dz * dz < up.radius * up.radius && pos.y >= up.y - 0.5 && pos.y <= up.y + up.height) {
+            inUpdraftNow = true;
             body.addForce({ x: 0, y: up.liftForce * updraftMult * MARBLE_MASS, z: 0 }, true);
             if (activeForm === "bubble") {
                 const cv = body.linvel();
@@ -717,6 +731,7 @@ export function fixedUpdate(dt: number): void {
         if (Math.abs(along) < MARBLE_RADIUS + 0.09 && Math.abs(across) < wall.width * 0.5 + MARBLE_RADIUS * 0.6 && dy > -0.1 && dy < wall.height) {
             if (activeForm === "lead" && respawnGrace <= 0) {
                 smashBroken[i] = true;
+                hitstopT = 0.045;
                 fx.triggerSmashWallFx(i);
                 sfx.smash();
                 addCameraShake(0.24);
@@ -890,6 +905,7 @@ export function update(dt: number): void {
         }
     }
     lowBlend = MathUtils.damp(lowBlend, lowTarget, 4.0, dt);
+    updraftBlend = MathUtils.damp(updraftBlend, game.phase === "running" && inUpdraftNow ? 1 : 0, 8.0, dt);
     steerSmooth = MathUtils.damp(steerSmooth, drive.steer, 9, dt);
 
     drive.confirmPressed = false;
@@ -901,11 +917,20 @@ export function update(dt: number): void {
     fx.updateFeatures(dt, game.phase === "running" ? game.speed : 0, grounded);
     if (game.phase === "running" || game.phase === "countdown") {
         marblePosition(POS);
-        fx.updateContactShadow(POS.x, POS.y, POS.z, shadowDist, true);
+        fx.updateContactShadow(
+            POS.x,
+            POS.y,
+            POS.z,
+            shadowDist,
+            true,
+            shadowNormal.x,
+            shadowNormal.y,
+            shadowNormal.z,
+        );
     } else {
         fx.updateContactShadow(0, 0, 0, undefined, false);
     }
-    sfx.setRoll(game.phase === "running" ? game.speed : 0, grounded, lowBlend);
+    sfx.setRoll(game.phase === "running" ? game.speed : 0, grounded, lowBlend, updraftBlend);
     hud.syncHud(dt);
 }
 
@@ -935,8 +960,25 @@ function updateRunning(dt: number): void {
 
     // Landing effect (set during the physics step).
     if (landedImpact > 0) {
-        sfx.land(landedImpact);
-        fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, landedImpact);
+        const form = getMarbleMorph();
+        if (form === "lead") {
+            const heavy = Math.min(1, landedImpact * 1.35);
+            sfx.land(heavy);
+            addCameraShake(0.11 + landedImpact * 0.16);
+            if (landedImpact > 0.35) {
+                addFovKick(2.2);
+            }
+            fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, heavy);
+        } else if (form === "bubble") {
+            const soft = landedImpact * 0.32;
+            sfx.land(soft);
+            addCameraShake(0.02 + landedImpact * 0.03);
+            fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, soft);
+        } else {
+            sfx.land(landedImpact);
+            addCameraShake(0.05 + landedImpact * 0.12);
+            fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, landedImpact);
+        }
         landedImpact = 0;
     }
 

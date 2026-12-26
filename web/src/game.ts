@@ -67,11 +67,14 @@ let padLatch = -1;
 let jumpPadLatch = -1;
 let boostFlash = 0;
 let slowMoT = 0;
+let hitstopT = 0;
 let landedImpact = 0;
 let respawnGrace = 0;
 let finishHold = 0;
 let steerSmooth = 0;
 let lowBlend = 0;
+let inUpdraftNow = false;
+let updraftBlend = 0;
 let morphCooldown = 0;
 let pendingSwarmToast = 0;
 let bumperCooldown: number[] = [];
@@ -80,6 +83,7 @@ let ringUsed: boolean[] = [];
 let smashBroken: boolean[] = [];
 let smashWarnCooldown = 0;
 let shadowDist: number | null = null;
+const shadowNormal = new Vector3(0, 1, 0);
 const TMP_FWD = new Vector3();
 const TMP_RIGHT = new Vector3();
 const pausedPos = new Vector3();
@@ -275,12 +279,15 @@ function beginCountdown(): void {
   smashWarnCooldown = 0;
   boostFlash = 0;
   slowMoT = 0;
+  hitstopT = 0;
   jumpBuffer = 0;
   airTime = 0;
   grounded = true;
   respawnGrace = 0;
   finishHold = 0;
   lowBlend = 0;
+  inUpdraftNow = false;
+  updraftBlend = 0;
   endlessMoodIdx = -1;
   pendingSwarmToast = 0;
   applyMorph("glass", true);
@@ -345,6 +352,9 @@ function returnToTitle(): void {
   hasPausedPose = false;
   game.phase = "title";
   slowMoT = 0;
+  hitstopT = 0;
+  inUpdraftNow = false;
+  updraftBlend = 0;
   pendingSwarmToast = 0;
   applyMorph("glass", true);
   setWakeLockWanted(false);
@@ -370,6 +380,9 @@ function doRespawn(fell: boolean): void {
   placeMarble(s, 1.7, MARBLE_RADIUS + 0.07);
   snapCamera();
   respawnGrace = 0.35;
+  hitstopT = 0;
+  inUpdraftNow = false;
+  updraftBlend = 0;
   jumpBuffer = 0;
   airTime = 0;
   ringUsed.fill(false);
@@ -444,7 +457,15 @@ function fixedUpdate(dt: number): void {
   const rayLen = MARBLE_RADIUS + 0.14;
   RAY.origin.x = pos.x; RAY.origin.y = pos.y; RAY.origin.z = pos.z;
   RAY.dir.x = 0; RAY.dir.y = -1; RAY.dir.z = 0;
-  const hitDown = physicsWorld.castRay(RAY, rayLen, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, marbleCollider);
+  const hitDownInfo = physicsWorld.castRayAndGetNormal(RAY, 7.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, marbleCollider);
+  const hitDown = Boolean(hitDownInfo && hitDownInfo.timeOfImpact <= rayLen);
+  if (hitDownInfo) {
+    shadowDist = hitDownInfo.timeOfImpact;
+    shadowNormal.set(hitDownInfo.normal.x, hitDownInfo.normal.y, hitDownInfo.normal.z);
+  } else {
+    shadowDist = null;
+    shadowNormal.set(0, 1, 0);
+  }
   let hitLeft: RAPIER.RayColliderHit | null = null;
   if (!hitDown) {
     RAY.dir.x = -RIGHT.x * 0.6; RAY.dir.y = -0.8; RAY.dir.z = -RIGHT.z * 0.6;
@@ -458,12 +479,6 @@ function fixedUpdate(dt: number): void {
 
   const wasGrounded = grounded;
   grounded = Boolean(hitDown || hitLeft || hitRight);
-  if (hitDown) {
-    shadowDist = hitDown.timeOfImpact;
-  } else {
-    const shHit = physicsWorld.castRay(RAY, 7.5, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, marbleCollider);
-    shadowDist = shHit ? shHit.timeOfImpact : null;
-  }
   if (grounded) {
     if (!wasGrounded && airTime > 0.16) landedImpact = Math.min(1, airTime / 0.5);
     airTime = 0;
@@ -607,6 +622,7 @@ function fixedUpdate(dt: number): void {
   }
 
   // Updraft columns: strongly lift Bubble, gently float Glass, barely affect Lead.
+  inUpdraftNow = false;
   const activeForm = getMarbleMorph();
   const updraftMult = activeForm === "bubble" ? 1.08 : activeForm === "glass" ? 0.24 : 0.03;
   for (let u = 0; u < c.updrafts.length; u += 1) {
@@ -614,9 +630,11 @@ function fixedUpdate(dt: number): void {
     const dx = pos.x - up.x;
     const dz = pos.z - up.z;
     if (dx * dx + dz * dz < up.radius * up.radius && pos.y >= up.y - 0.5 && pos.y <= up.y + up.height) {
+      inUpdraftNow = true;
       const fy = up.liftForce * updraftMult * MARBLE_MASS;
       body.addForce({ x: 0, y: fy, z: 0 }, true);
       if (activeForm === "bubble") {
+        unlockAchievement("sky_soarer");
         const cv = body.linvel();
         if (cv.y < 3.4) {
           body.setLinvel({ x: cv.x, y: cv.y + 4.8 * dt, z: cv.z }, true);
@@ -650,6 +668,7 @@ function fixedUpdate(dt: number): void {
     if (Math.abs(along) < MARBLE_RADIUS + 0.09 && Math.abs(across) < wall.width * 0.5 + MARBLE_RADIUS * 0.6 && dy > -0.1 && dy < wall.height) {
       if (activeForm === "lead" && respawnGrace <= 0) {
         smashBroken[i] = true;
+        hitstopT = 0.045;
         fx.triggerSmashWallFx(i);
         sfx.smash();
         haptics.hit();
@@ -659,6 +678,7 @@ function fixedUpdate(dt: number): void {
         const boost = Math.max(0, Math.min(2.0, 14.2 - Math.hypot(cv.x, cv.z)));
         body.setLinvel({ x: cv.x + TMP_FWD.x * boost, y: cv.y, z: cv.z + TMP_FWD.z * boost }, true);
         hud.toast("SMASHED!", "good");
+        unlockAchievement("crystal_breaker");
       } else {
         const side = along >= 0 ? 1 : -1;
         const push = MARBLE_RADIUS + 0.11 - Math.abs(along);
@@ -761,6 +781,7 @@ function finishRun(): void {
   unlockAchievement("first_finish");
   if (game.falls === 0) unlockAchievement("no_fall");
   if (game.stars >= c.stars.length) unlockAchievement("star_collector");
+  if (c.id === "windworks") unlockAchievement("windmaster");
   if (activeMode === "mirror") unlockAchievement("mirror_win");
   if (activeMode === "stars") unlockAchievement("star_attack_win");
   checkProgressAchievements();
@@ -835,7 +856,7 @@ function frameUpdate(dt: number): void {
       }
     } else {
       ghost.stepGhost(game.time, pos, marbleMesh.quaternion);
-      swarm.stepSwarm(game.time);
+      swarm.stepSwarm(game.time, pos);
     }
     if (respawnGrace > 0) respawnGrace -= dt;
     if (boostFlash > 0) boostFlash -= dt;
@@ -849,10 +870,26 @@ function frameUpdate(dt: number): void {
     game.progress = isEndless ? (game.time % 200) / 200 : MathUtils.clamp(progressS / c.finishS, 0, 1);
 
     if (landedImpact > 0) {
-      sfx.land(landedImpact);
-      haptics.land(landedImpact);
-      addCameraShake(0.05 + landedImpact * 0.12);
-      fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, landedImpact);
+      const form = getMarbleMorph();
+      if (form === "lead") {
+        const heavy = Math.min(1, landedImpact * 1.35);
+        sfx.land(heavy);
+        haptics.land(heavy);
+        addCameraShake(0.11 + landedImpact * 0.16);
+        if (landedImpact > 0.35) addFovKick(2.2);
+        fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, heavy);
+      } else if (form === "bubble") {
+        const soft = landedImpact * 0.32;
+        sfx.land(soft);
+        haptics.land(soft);
+        addCameraShake(0.02 + landedImpact * 0.03);
+        fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, soft);
+      } else {
+        sfx.land(landedImpact);
+        haptics.land(landedImpact);
+        addCameraShake(0.05 + landedImpact * 0.12);
+        fx.landFx(pos.x, pos.y - MARBLE_RADIUS, pos.z, landedImpact);
+      }
       landedImpact = 0;
     }
 
@@ -927,6 +964,7 @@ function frameUpdate(dt: number): void {
     }
   }
   lowBlend = MathUtils.damp(lowBlend, lowTarget, 4.0, dt);
+  updraftBlend = MathUtils.damp(updraftBlend, game.phase === "running" && inUpdraftNow ? 1 : 0, 8.0, dt);
   steerSmooth = MathUtils.damp(steerSmooth, drive.steer, 9, dt);
   drive.confirmPressed = false;
   drive.respawnPressed = false;
@@ -937,12 +975,21 @@ function frameUpdate(dt: number): void {
   tickMarbleScale(dt);
   syncMarbleVisual();
   if (game.phase === "running" || game.phase === "countdown") {
-    fx.updateContactShadow(marbleMesh.position.x, marbleMesh.position.y, marbleMesh.position.z, shadowDist, true);
+    fx.updateContactShadow(
+      marbleMesh.position.x,
+      marbleMesh.position.y,
+      marbleMesh.position.z,
+      shadowDist,
+      true,
+      shadowNormal.x,
+      shadowNormal.y,
+      shadowNormal.z,
+    );
   } else {
     fx.updateContactShadow(0, 0, 0, null, false);
   }
   updateParticles(dt, marbleMesh.position, game.phase === "running" ? game.speed : 0, grounded);
-  sfx.setRoll(game.phase === "running" ? game.speed : 0, grounded, lowBlend, game.phase === "running" && onIceNow);
+  sfx.setRoll(game.phase === "running" ? game.speed : 0, grounded, lowBlend, game.phase === "running" && onIceNow, updraftBlend);
   hud.syncHud();
 }
 
@@ -972,6 +1019,13 @@ export function initGame(world: RAPIER.World): void {
   hud.hudActions.onTogglePause = () => { if (game.phase === "running") { sfx.unlockAudio(); setPaused(!game.paused); } };
   hud.hudActions.onToggleMute = () => { sfx.unlockAudio(); game.muted = sfx.toggleMute(); hud.refreshMute(); };
   hud.hudActions.onCycleMorph = () => { if (game.phase === "running" && !game.paused) applyMorph(nextMorphForm(getMarbleMorph())); };
+  hud.hudActions.onToggleSwarm = (on) => {
+    if (on && game.phase === "running" && activeMode !== "endless" && swarm.getSwarmCount() === 0) {
+      void swarm.loadSwarm(currentCourse().id, activeMode).then((n) => {
+        if (n > 0 && game.phase === "running") hud.toast(`SWARM: ${n} GHOSTS`, "good");
+      });
+    }
+  };
   hud.refreshMorphBadge(getMarbleMorph());
   hud.hudActions.onSelectCourse = (id) => {
     if (game.phase === "title") {
@@ -1172,10 +1226,14 @@ export function initGame(world: RAPIER.World): void {
     const dt = rawDt * timeScale;
 
     if (!game.paused && !webglLost) {
-      acc += dt;
-      while (acc >= FIXED_DT) {
-        fixedUpdate(FIXED_DT);
-        acc -= FIXED_DT;
+      if (hitstopT > 0) {
+        hitstopT = Math.max(0, hitstopT - rawDt);
+      } else {
+        acc += dt;
+        while (acc >= FIXED_DT) {
+          fixedUpdate(FIXED_DT);
+          acc -= FIXED_DT;
+        }
       }
     }
     frameUpdate(dt);

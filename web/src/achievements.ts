@@ -15,6 +15,9 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: "speed_demon", title: "Warp Speed", desc: "Reach 13.5 m/s" },
   { id: "mirror_win", title: "Through Glass", desc: "Finish in Mirror Mode" },
   { id: "star_attack_win", title: "All Aligned", desc: "Finish Star Attack mode" },
+  { id: "crystal_breaker", title: "Crystal Breaker", desc: "Shatter a smash wall as Lead" },
+  { id: "sky_soarer", title: "Sky Soarer", desc: "Ride an updraft as Bubble" },
+  { id: "windmaster", title: "Windmaster", desc: "Finish Windworks" },
   { id: "gold_rush", title: "Gold Rush", desc: "Earn 3 Gold medals" },
   { id: "platinum_ace", title: "Skyrail Legend", desc: "Earn a Platinum medal" },
 ];

@@ -480,10 +480,11 @@ export function finish(medal: MedalKind): void {
 let rumbleVolume = 0;
 let musicVolume = 0.44;
 
-/** Adjusts the rolling rumble and music level to the marble's current speed. */
-export function setRoll(speed: number, grounded: boolean, low: number): void {
+/** Adjusts the rolling rumble, wind whoosh, and music level to the marble's current speed and updraft lift. */
+export function setRoll(speed: number, grounded: boolean, low: number, updraft: number = 0): void {
     if (muted) {
         if (rumbleAudio !== undefined) rumbleAudio.setVolume(0);
+        if (airAudio !== undefined) airAudio.setVolume(0);
         if (musicAudio !== undefined) musicAudio.setVolume(0);
         return;
     }
@@ -493,6 +494,11 @@ export function setRoll(speed: number, grounded: boolean, low: number): void {
     if (rumbleAudio !== undefined) {
         rumbleAudio.setVolume(rumbleVolume);
         rumbleAudio.setPlaybackRate(0.72 + k * 0.55 + low * 0.08);
+    }
+    if (airAudio !== undefined) {
+        const airTarget = 0.022 + k * 0.028 + updraft * 0.11;
+        airAudio.setVolume(airTarget);
+        airAudio.setPlaybackRate(0.88 + k * 0.25 + updraft * 0.55);
     }
     const targetMusic = 0.4 - k * 0.08;
     musicVolume += (targetMusic - musicVolume) * 0.02;

@@ -28,6 +28,7 @@ export const hudActions = {
   onShareGhost: () => {},
   onRaceGhost: (_ghostId: string) => {},
   onCycleMorph: () => {},
+  onToggleSwarm: (_enabled: boolean) => {},
   getActiveMode: (): GameMode => "classic",
   getCourseMedal: (_id: string): MedalKind => "none",
 };
@@ -478,7 +479,7 @@ $("btn-resume").addEventListener("click", () => hudActions.onResume());
 $("btn-pause-restart").addEventListener("click", () => hudActions.onRestart());
 $("btn-pause-title").addEventListener("click", () => hudActions.onTitle());
 $("btn-mute").addEventListener("click", () => hudActions.onToggleMute());
-btnSwarm.addEventListener("click", () => { toggleSwarm(); refreshMobileToggles(); haptics.tap(); });
+btnSwarm.addEventListener("click", () => { const on = toggleSwarm(); refreshMobileToggles(); haptics.tap(); hudActions.onToggleSwarm(on); });
 btnMorph.addEventListener("pointerdown", (e) => { e.preventDefault(); hudActions.onCycleMorph(); });
 btnHaptics.addEventListener("click", () => { toggleHaptics(); refreshMobileToggles(); });
 btnSteer.addEventListener("click", () => {

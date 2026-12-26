@@ -17,7 +17,22 @@ const CORE_ASSETS = [
 function putInCache(req, res) {
   if (res && res.ok && req.url.startsWith(self.location.origin)) {
     const copy = res.clone();
-    caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+    const url = new URL(req.url);
+    caches.open(CACHE_NAME).then((cache) => {
+      cache.put(req, copy).then(() => {
+        // Prune older content-hashed versions (?v=<old>) of the same GLB so Android storage stays tidy.
+        if (url.pathname.startsWith("/assets/models/") && url.searchParams.has("v")) {
+          cache.keys().then((keys) => {
+            for (const k of keys) {
+              const ku = new URL(k.url);
+              if (ku.pathname === url.pathname && ku.search !== url.search) {
+                cache.delete(k);
+              }
+            }
+          });
+        }
+      });
+    });
   }
 }
 

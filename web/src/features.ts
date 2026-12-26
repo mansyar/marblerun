@@ -51,12 +51,23 @@ const shadowMat = new MeshBasicMaterial({
   polygonOffsetFactor: -1,
 });
 const shadowMesh = new Mesh(new PlaneGeometry(MARBLE_RADIUS * 2.9, MARBLE_RADIUS * 2.9), shadowMat);
-shadowMesh.rotation.x = -Math.PI / 2;
 shadowMesh.name = "marbleContactShadow";
 shadowMesh.visible = false;
 scene.add(shadowMesh);
 
-export function updateContactShadow(x: number, y: number, z: number, hitDist: number | null, visible: boolean): void {
+const SHADOW_PLANE_NORMAL = new Vector3(0, 0, 1);
+const SHADOW_HIT_NORMAL = new Vector3(0, 1, 0);
+
+export function updateContactShadow(
+  x: number,
+  y: number,
+  z: number,
+  hitDist: number | null,
+  visible: boolean,
+  nx: number = 0,
+  ny: number = 1,
+  nz: number = 0,
+): void {
   if (!visible || hitDist === null || hitDist < 0) {
     shadowMesh.visible = false;
     return;
@@ -67,8 +78,20 @@ export function updateContactShadow(x: number, y: number, z: number, hitDist: nu
     shadowMesh.visible = false;
     return;
   }
+  SHADOW_HIT_NORMAL.set(nx, ny, nz);
+  if (SHADOW_HIT_NORMAL.lengthSq() < 0.001) {
+    SHADOW_HIT_NORMAL.set(0, 1, 0);
+  } else {
+    SHADOW_HIT_NORMAL.normalize();
+    if (SHADOW_HIT_NORMAL.y < 0) SHADOW_HIT_NORMAL.negate();
+  }
   shadowMesh.visible = true;
-  shadowMesh.position.set(x, y - hitDist + 0.016, z);
+  shadowMesh.position.set(
+    x + SHADOW_HIT_NORMAL.x * 0.018,
+    y - hitDist + SHADOW_HIT_NORMAL.y * 0.018,
+    z + SHADOW_HIT_NORMAL.z * 0.018,
+  );
+  shadowMesh.quaternion.setFromUnitVectors(SHADOW_PLANE_NORMAL, SHADOW_HIT_NORMAL);
   const scale = 1.0 + h * 0.16;
   shadowMesh.scale.set(scale, scale, 1);
   shadowMat.opacity = 0.54 * fade;

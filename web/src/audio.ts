@@ -452,17 +452,17 @@ let rv = 0;
 let wv = 0;
 let iv = 0;
 let mv = 0.36;
-export function setRoll(speed: number, grounded: boolean, low: number, onIce: boolean = false): void {
+export function setRoll(speed: number, grounded: boolean, low: number, onIce: boolean = false, updraft: number = 0): void {
   if (!rumbleGain || !rumbleSrc || !musicGain || !windGain || !windFilter || !iceGain) return;
   const k = Math.min(1, speed / 11);
   rv += ((grounded && !onIce ? 0.03 + k * 0.34 : k * 0.1) - rv) * 0.16;
   rumbleGain.gain.value = rv;
   rumbleSrc.playbackRate.value = 0.72 + k * 0.55 + low * 0.08;
 
-  const windTarget = Math.max(0, (speed - 5.0) / 10.0) * (grounded ? 0.08 : 0.16);
-  wv += (windTarget - wv) * 0.1;
+  const windTarget = Math.max(0, (speed - 5.0) / 10.0) * (grounded ? 0.08 : 0.16) + updraft * 0.19;
+  wv += (windTarget - wv) * 0.14;
   windGain.gain.value = wv;
-  windFilter.frequency.value = 340 + Math.min(1, speed / 14) * 1100;
+  windFilter.frequency.value = 340 + Math.min(1, speed / 14) * 1100 + updraft * 850;
 
   const iceTarget = grounded && onIce && speed > 1.2 ? Math.min(0.14, speed / 90) : 0;
   iv += (iceTarget - iv) * 0.18;

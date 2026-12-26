@@ -105,7 +105,7 @@ export async function loadSwarm(courseId: string, mode: GameMode): Promise<numbe
 const pA = new Vector3();
 const pB = new Vector3();
 
-export function stepSwarm(time: number): void {
+export function stepSwarm(time: number, playerPos?: Vector3): void {
   if (!enabled || entries.length === 0) return;
   const fIdx = Math.max(0, time / SAMPLE_DT);
   for (let i = 0; i < entries.length; i += 1) {
@@ -122,6 +122,14 @@ export function stepSwarm(time: number): void {
     pA.set(e.frames[o0], e.frames[o0 + 1], e.frames[o0 + 2]);
     pB.set(e.frames[o1], e.frames[o1 + 1], e.frames[o1 + 2]);
     e.mesh.position.copy(pA).lerp(pB, alpha);
+    if (playerPos) {
+      const dist = e.mesh.position.distanceTo(playerPos);
+      // Smoothly fade overlapping swarm ghosts right beside the player marble so your ball stays crisp.
+      const k = Math.max(0, Math.min(1, (dist - 0.35) / 1.0));
+      e.mat.opacity = 0.05 + k * 0.31;
+    } else {
+      e.mat.opacity = 0.36;
+    }
     e.mesh.visible = true;
   }
 }
