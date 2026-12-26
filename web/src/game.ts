@@ -142,6 +142,7 @@ function applyLoadedCourse(id: string): void {
   setWeather(c.weather);
   sfx.setMusicTheme(sfx.themeForCourse(c.id));
   syncMarbleSun();
+  ghost.syncGhostSun();
   fx.rebuildCourseFeatures(physicsWorld);
   bumperCooldown = c.bumpers.map(() => 0);
   sweeperCooldown = c.sweepers.map(() => 0);
@@ -309,6 +310,7 @@ function applyDailyEnvironment(dateKey: string): void {
   setWeather(themeCourse.weather);
   sfx.setMusicTheme(sfx.themeForCourse(themeCourse.id));
   syncMarbleSun();
+  ghost.syncGhostSun();
 }
 
 function beginCountdown(): void {
@@ -376,6 +378,8 @@ function beginCountdown(): void {
     applyLandmarkMood(COURSES[0].mood);
     setWeather("none");
     sfx.setMusicTheme("day");
+    syncMarbleSun();
+    ghost.syncGhostSun();
     fx.clearCourseFeatures();
     holdMarble(1.2, POS, endlessCourse);
   } else if (isDaily) {
@@ -1059,6 +1063,8 @@ function frameUpdate(dt: number): void {
         applyLandmarkMood(mc.mood);
         setWeather(mc.weather);
         sfx.setMusicTheme(sfx.themeForCourse(mc.id));
+        syncMarbleSun();
+        ghost.syncGhostSun();
       }
     } else {
       if (isDaily) updateEndless(progressS, dt);
@@ -1322,6 +1328,8 @@ export function initGame(world: RAPIER.World): void {
         applyLandmarkMood(COURSES[0].mood);
         setWeather("none");
         sfx.setMusicTheme("day");
+        syncMarbleSun();
+        ghost.syncGhostSun();
         holdMarble(1.2, POS, endlessCourse);
         snapCamera();
       } else if (mode === "daily") {

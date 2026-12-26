@@ -61,22 +61,28 @@ function buildClayMaterial(tag: { preset?: string; parameters?: Record<string, u
   const roughness = typeof p.roughness === "number" ? p.roughness : 0.34;
   const metalness = typeof p.metalness === "number" ? p.metalness : typeof p.metallic === "number" ? p.metallic : isMetal ? 0.3 : 0.0;
 
-  const mat = isMetal
-    ? new MeshStandardMaterial({
-        map: loadTiled("/assets/textures/materials/metal/base_color.jpg", rx, ry, true),
-        normalMap: loadTiled("/assets/textures/materials/metal/normal.jpg", rx, ry, false),
-        color,
-        roughness,
-        metalness,
-      })
-    : new MeshStandardMaterial({
-        map: loadTiled("/assets/textures/materials/ceramic/base_color.jpg", rx, ry, true),
-        normalMap: loadTiled("/assets/textures/materials/ceramic/normal.jpg", rx, ry, false),
-        roughnessMap: loadTiled("/assets/textures/materials/ceramic/roughness.jpg", rx, ry, false),
-        color,
-        roughness,
-        metalness,
-      });
+  let mat: MeshStandardMaterial;
+  if (isMetal) {
+    const mr = loadTiled("/assets/textures/materials/metal/metallic_roughness.png", rx, ry, false);
+    mat = new MeshStandardMaterial({
+      map: loadTiled("/assets/textures/materials/metal/base_color.jpg", rx, ry, true),
+      normalMap: loadTiled("/assets/textures/materials/metal/normal.jpg", rx, ry, false),
+      roughnessMap: mr,
+      metalnessMap: mr,
+      color,
+      roughness,
+      metalness,
+    });
+  } else {
+    mat = new MeshStandardMaterial({
+      map: loadTiled("/assets/textures/materials/ceramic/base_color.jpg", rx, ry, true),
+      normalMap: loadTiled("/assets/textures/materials/ceramic/normal.jpg", rx, ry, false),
+      roughnessMap: loadTiled("/assets/textures/materials/ceramic/roughness.jpg", rx, ry, false),
+      color,
+      roughness,
+      metalness,
+    });
+  }
 
   matCache.set(key, mat);
   return mat;

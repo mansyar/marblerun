@@ -4,7 +4,7 @@ import { Collider, ColliderDesc, RigidBody, RigidBodyDesc, world } from "clay/ph
 import * as s from "clay/modeling";
 import { MARBLE_FRICTION, MARBLE_MASS, MARBLE_RADIUS, MARBLE_RESTITUTION } from "../settings";
 import { CenterSample, currentCourse, sampleAt, trackPoint } from "../track/course";
-import { SUN_DIRECTION } from "../world/environment";
+import { SKY_HORIZON, SKY_SUN_COLOR, SKY_ZENITH, SUN_DIRECTION } from "../world/environment";
 import { getMorphProfile, MorphForm } from "./morph";
 import { findMarbleSkin, MARBLE_SKINS, MarbleSkin } from "../shared/skins";
 import marbleVert from "./marble.vert.glsl";
@@ -34,6 +34,9 @@ const ballMat = new ShaderMaterial({
     uniforms: {
         uRadius: { value: R },
         uSunDir: { value: SUN_DIRECTION.clone() },
+        uSunColor: { value: SKY_SUN_COLOR.clone() },
+        uSkyZenith: { value: SKY_ZENITH.clone() },
+        uSkyHorizon: { value: SKY_HORIZON.clone() },
         uDeepA: { value: new Color(activeSkin.deepA) },
         uDeepB: { value: new Color(activeSkin.deepB) },
         uSwirl: { value: new Color(activeSkin.swirl) },
@@ -121,6 +124,9 @@ scene.add(marbleRoot);
 
 export function syncMarbleSun(): void {
     ballMat.uniforms.uSunDir.value.copy(SUN_DIRECTION);
+    ballMat.uniforms.uSunColor.value.copy(SKY_SUN_COLOR);
+    ballMat.uniforms.uSkyZenith.value.copy(SKY_ZENITH);
+    ballMat.uniforms.uSkyHorizon.value.copy(SKY_HORIZON);
 }
 
 const initialCourse = currentCourse();

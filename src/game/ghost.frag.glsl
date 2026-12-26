@@ -1,4 +1,5 @@
 uniform float uOpacity;
+uniform vec3 uSunDir;
 
 varying vec3 vLocal;
 varying vec3 vNormalW;
@@ -18,7 +19,9 @@ void main() {
 
     vec3 n = normalize(vNormalW);
     vec3 v = normalize(cameraPosition - vWorldPos);
+    vec3 h = normalize(normalize(uSunDir) + v);
     float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.2);
+    float glint = pow(max(dot(n, h), 0.0), 72.0);
 
     vec3 baseCol = vec3(0.02, 0.44, 0.86);
     vec3 swirlCol = vec3(0.28, 0.9, 1.0);
@@ -27,8 +30,9 @@ void main() {
     vec3 col = mix(baseCol, swirlCol, swirlBand * 0.88);
     col = mix(col, stripeCol, stripeBand * 0.88);
     col = mix(col, vec3(0.84, 0.98, 1.0), fresnel * 0.48);
+    col += vec3(0.9, 0.98, 1.0) * glint * 0.85;
 
-    float alpha = clamp(uOpacity * (0.78 + fresnel * 0.55 + stripeBand * 0.22), 0.0, 0.88);
+    float alpha = clamp(uOpacity * (0.78 + fresnel * 0.55 + stripeBand * 0.22 + glint * 0.2), 0.0, 0.9);
     gl_FragColor = vec4(col, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>

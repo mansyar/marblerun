@@ -10,6 +10,7 @@ import {
   MeshStandardMaterial,
   Object3D,
   PlaneGeometry,
+  Vector2,
   Vector3,
 } from "three";
 import { CenterSample, COURSE_STEP, sampleAt, trackPoint } from "../../src/track/course";
@@ -51,17 +52,76 @@ const trackMats = PALETTE.map(
     }),
 );
 
-const goldMat = new MeshStandardMaterial({ color: 0xffc538, metalness: 0.15, roughness: 0.28, emissive: 0xffa000, emissiveIntensity: 1.5 });
+const metalNorm = loadTiledTexture("/assets/textures/materials/metal/normal.jpg", 1, 1, false);
+const metalMr = loadTiledTexture("/assets/textures/materials/metal/metallic_roughness.png", 1, 1, false);
+
+const goldMat = new MeshStandardMaterial({ color: 0xffc538, metalness: 0.25, roughness: 0.24, emissive: 0xffa000, emissiveIntensity: 1.5 });
 const chevronMat = new MeshStandardMaterial({ color: 0x0c3140, metalness: 0.2, roughness: 0.3, emissive: 0x35e6ff, emissiveIntensity: 1.25 });
-const brassMat = new MeshStandardMaterial({ color: 0xe0a94b, metalness: 0.45, roughness: 0.3, emissive: 0x3a2508, emissiveIntensity: 0.2 });
-const coralMat = new MeshStandardMaterial({ color: 0xf2683f, metalness: 0.05, roughness: 0.34, emissive: 0x9c2a0c, emissiveIntensity: 0.2 });
-const postMat = new MeshPhysicalMaterial({ color: 0xfff1d6, roughness: 0.3, metalness: 0.0, emissive: 0xffe2b0, emissiveIntensity: 0.12 });
-const iceMat = new MeshPhysicalMaterial({ color: 0xbaf6ff, roughness: 0.08, metalness: 0.05, emissive: 0x45d4ff, emissiveIntensity: 0.35, transparent: true, opacity: 0.46, depthWrite: false });
+const brassMat = new MeshStandardMaterial({
+  color: 0xe0a94b,
+  metalness: 0.52,
+  roughness: 0.36,
+  emissive: 0x3a2508,
+  emissiveIntensity: 0.2,
+  normalMap: metalNorm,
+  normalScale: new Vector2(0.55, 0.55),
+  roughnessMap: metalMr,
+  metalnessMap: metalMr,
+});
+const coralMat = new MeshStandardMaterial({
+  color: 0xf2683f,
+  metalness: 0.05,
+  roughness: 0.32,
+  emissive: 0x9c2a0c,
+  emissiveIntensity: 0.2,
+  normalMap: normMap,
+  normalScale: new Vector2(0.28, 0.28),
+});
+const postMat = new MeshPhysicalMaterial({
+  color: 0xfff1d6,
+  roughness: 0.28,
+  metalness: 0.0,
+  emissive: 0xffe2b0,
+  emissiveIntensity: 0.12,
+  normalMap: normMap,
+  normalScale: new Vector2(0.22, 0.22),
+});
+const iceMat = new MeshPhysicalMaterial({
+  color: 0xbaf6ff,
+  roughness: 0.08,
+  metalness: 0.05,
+  emissive: 0x45d4ff,
+  emissiveIntensity: 0.35,
+  transparent: true,
+  opacity: 0.48,
+  depthWrite: false,
+  normalMap: normMap,
+  normalScale: new Vector2(0.42, 0.42),
+});
 const iceGeo = new PlaneGeometry(0.62, 1.36);
-const tealMat = new MeshStandardMaterial({ color: 0x2bb3c4, metalness: 0.05, roughness: 0.34, emissive: 0x0a4a55, emissiveIntensity: 0.28 });
+const tealMat = new MeshStandardMaterial({
+  color: 0x2bb3c4,
+  metalness: 0.05,
+  roughness: 0.32,
+  emissive: 0x0a4a55,
+  emissiveIntensity: 0.28,
+  normalMap: normMap,
+  normalScale: new Vector2(0.28, 0.28),
+});
 const charcoalMat = new MeshStandardMaterial({ color: 0x27303c, metalness: 0.1, roughness: 0.45 });
 const whiteMat = new MeshStandardMaterial({ color: 0xfffaf0, metalness: 0.0, roughness: 0.4 });
-const crystalMat = new MeshPhysicalMaterial({ color: 0xb8f3ff, roughness: 0.08, metalness: 0.1, emissive: 0x38c9e0, emissiveIntensity: 0.55, transparent: true, opacity: 0.72, depthWrite: false });
+const crystalMat = new MeshPhysicalMaterial({
+  color: 0xb8f3ff,
+  roughness: 0.08,
+  metalness: 0.1,
+  emissive: 0x38c9e0,
+  emissiveIntensity: 0.55,
+  transparent: true,
+  opacity: 0.74,
+  depthWrite: false,
+  normalMap: normMap,
+  normalScale: new Vector2(0.55, 0.55),
+});
 const updraftMat = new MeshBasicMaterial({ color: 0x9ef8ff, transparent: true, opacity: 0.42, depthWrite: false });
 const windStreakMat = new MeshBasicMaterial({ color: 0xdffbff, transparent: true, opacity: 0.36, depthWrite: false });
 const windStreakGeo = new BoxGeometry(0.055, 0.045, 0.62);

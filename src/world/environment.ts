@@ -30,6 +30,10 @@ const skyUniforms = {
     sunDir: { value: SUN_DIRECTION.clone() },
     sunColor: { value: new Color(1.0, 0.9, 0.72) },
 };
+export const SKY_ZENITH = skyUniforms.zenith.value;
+export const SKY_HORIZON = skyUniforms.horizon.value;
+export const SKY_SUN_COLOR = skyUniforms.sunColor.value;
+
 export const skyDome = new Mesh(
     new SphereGeometry(520, 32, 24),
     new ShaderMaterial({
@@ -51,6 +55,7 @@ import type { CourseMood } from "../track/course";
 // Endless cloud sea far below the track so the course floats above a bright deck of clouds.
 const cloudUniforms = {
     sunDir: { value: SUN_DIRECTION.clone() },
+    sunColor: { value: new Color(1.0, 0.9, 0.72) },
     horizon: { value: new Color(FOG_COLOR) },
     cloudLit: { value: new Color(0xffffff) },
     cloudShade: { value: new Color(0x8fb4e6) },
@@ -118,6 +123,7 @@ export function applyCourseMood(mood: CourseMood): void {
     skyUniforms.sunColor.value.setRGB(mood.sunColor[0], mood.sunColor[1], mood.sunColor[2]);
 
     cloudUniforms.sunDir.value.copy(SUN_DIRECTION);
+    cloudUniforms.sunColor.value.setRGB(mood.sunColor[0], mood.sunColor[1], mood.sunColor[2]);
     cloudUniforms.horizon.value.setHex(mood.fog);
     cloudUniforms.cloudLit.value.setHex(mood.cloudLit);
     cloudUniforms.cloudShade.value.setHex(mood.cloudShade);

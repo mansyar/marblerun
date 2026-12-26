@@ -16,8 +16,10 @@ const bodyMat = new MeshStandardMaterial({
 
 const accentMat = new MeshStandardMaterial({
     color: 0xf08f6e,
-    roughness: 0.5,
-    metalness: 0.12,
+    roughness: 0.42,
+    metalness: 0.18,
+    emissive: 0xf08f6e,
+    emissiveIntensity: 0.18,
 });
 
 function buildSpireTemplate(): s.Part {
@@ -88,4 +90,10 @@ scene.add(landmarksRoot);
 export function applyLandmarkMood(mood: CourseMood): void {
     bodyMat.color.setHex(mood.landmarkColor);
     accentMat.color.setHex(mood.landmarkAccent);
+    accentMat.emissive.setHex(mood.landmarkAccent);
+    const zr = ((mood.zenith >> 16) & 0xff) / 255;
+    const zg = ((mood.zenith >> 8) & 0xff) / 255;
+    const zb = (mood.zenith & 0xff) / 255;
+    const lum = 0.2126 * zr + 0.7152 * zg + 0.0722 * zb;
+    accentMat.emissiveIntensity = 0.12 + (1 - Math.min(1, lum * 2.4)) * 0.48;
 }

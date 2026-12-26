@@ -1,6 +1,6 @@
 import { Mesh, Quaternion, ShaderMaterial, SphereGeometry, Vector3 } from "three";
 import { MARBLE_RADIUS } from "../../src/settings";
-import { scene } from "./environment";
+import { scene, SUN_DIRECTION } from "./environment";
 import { GameMode, ghostKey } from "./modes";
 import marbleVert from "../../src/game/marble.vert.glsl?raw";
 import ghostFrag from "../../src/game/ghost.frag.glsl?raw";
@@ -19,12 +19,17 @@ const ghostMat = new ShaderMaterial({
   uniforms: {
     uRadius: { value: 0 }, // centred Three.js SphereGeometry
     uOpacity: { value: 0.62 },
+    uSunDir: { value: SUN_DIRECTION.clone() },
   },
   vertexShader: marbleVert,
   fragmentShader: ghostFrag,
   transparent: true,
   depthWrite: false,
 });
+
+export function syncGhostSun(): void {
+  ghostMat.uniforms.uSunDir.value.copy(SUN_DIRECTION);
+}
 
 const ghostMesh = new Mesh(new SphereGeometry(MARBLE_RADIUS, 24, 18), ghostMat);
 ghostMesh.name = "ghostMarble";

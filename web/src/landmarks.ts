@@ -3,7 +3,13 @@ import type { CourseMood } from "../../src/track/course";
 import { scene } from "./environment";
 
 const bodyMat = new MeshStandardMaterial({ color: 0xe6f0fa, roughness: 0.65, metalness: 0.05 });
-const accentMat = new MeshStandardMaterial({ color: 0xf08f6e, roughness: 0.5, metalness: 0.12 });
+const accentMat = new MeshStandardMaterial({
+  color: 0xf08f6e,
+  roughness: 0.42,
+  metalness: 0.18,
+  emissive: 0xf08f6e,
+  emissiveIntensity: 0.18,
+});
 
 const baseConeGeo = new ConeGeometry(3.5, 12.0, 20);
 const shaftGeo = new CylinderGeometry(2.3, 2.3, 18.0, 20);
@@ -66,4 +72,10 @@ scene.add(root);
 export function applyLandmarkMood(mood: CourseMood): void {
   bodyMat.color.setHex(mood.landmarkColor);
   accentMat.color.setHex(mood.landmarkAccent);
+  accentMat.emissive.setHex(mood.landmarkAccent);
+  const zr = ((mood.zenith >> 16) & 0xff) / 255;
+  const zg = ((mood.zenith >> 8) & 0xff) / 255;
+  const zb = (mood.zenith & 0xff) / 255;
+  const lum = 0.2126 * zr + 0.7152 * zg + 0.0722 * zb;
+  accentMat.emissiveIntensity = 0.12 + (1 - Math.min(1, lum * 2.4)) * 0.48;
 }

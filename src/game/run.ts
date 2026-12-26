@@ -97,6 +97,7 @@ function applyDailyEnvironment(dateKey: string): void {
     setWeather(themeCourse.weather);
     sfx.setMusicTheme(sfx.themeForCourse(themeCourse.id));
     syncMarbleSun();
+    ghost.syncGhostSun();
 }
 
 function triggerFlowReward(points: number, label: string, bumpCombo: boolean = true, withChime: boolean = false): void {
@@ -243,6 +244,7 @@ export function selectCourse(id: string): void {
     setWeather(c.weather);
     sfx.setMusicTheme(sfx.themeForCourse(c.id));
     syncMarbleSun();
+    ghost.syncGhostSun();
     fx.rebuildCourseFeatures();
     bumperCooldown = c.bumpers.map(() => 0);
     sweeperCooldown = c.sweepers.map(() => 0);
@@ -448,6 +450,7 @@ function beginCountdown(): void {
         setWeather("none");
         sfx.setMusicTheme("day");
         syncMarbleSun();
+        ghost.syncGhostSun();
         holdMarble(1.2, POS, endlessCourse);
     } else if (isDaily) {
         hideAllCourseWorlds();
@@ -512,6 +515,7 @@ export function returnToTitle(): void {
         setWeather("none");
         sfx.setMusicTheme("day");
         syncMarbleSun();
+        ghost.syncGhostSun();
         progressS = 1.2;
         holdMarble(1.2, POS, endlessCourse);
     } else if (activeMode === "daily") {
@@ -665,6 +669,7 @@ hud.hudActions.onSelectMode = (mode: GameMode) => {
             setWeather("none");
             sfx.setMusicTheme("day");
             syncMarbleSun();
+            ghost.syncGhostSun();
             holdMarble(1.2, POS, endlessCourse);
             snapCamera();
         } else if (mode === "daily") {
@@ -1429,6 +1434,8 @@ function updateRunning(dt: number): void {
             applyLandmarkMood(mc.mood);
             setWeather(mc.weather);
             sfx.setMusicTheme(sfx.themeForCourse(mc.id));
+            syncMarbleSun();
+            ghost.syncGhostSun();
         }
     } else {
         game.time += dt;

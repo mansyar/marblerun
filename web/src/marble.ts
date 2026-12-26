@@ -2,7 +2,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { Color, Mesh, Quaternion, ShaderMaterial, SphereGeometry, Vector3, Vector4 } from "three";
 import { MARBLE_FRICTION, MARBLE_MASS, MARBLE_RADIUS, MARBLE_RESTITUTION } from "../../src/settings";
 import { CenterSample, currentCourse, sampleAt, trackPoint } from "../../src/track/course";
-import { scene, SUN_DIRECTION } from "./environment";
+import { scene, SKY_HORIZON, SKY_SUN_COLOR, SKY_ZENITH, SUN_DIRECTION } from "./environment";
 import { MORPH_PROFILES, MorphForm } from "./morph";
 import { findMarbleSkin, MARBLE_SKINS, MarbleSkin } from "../../src/shared/skins";
 import marbleVert from "../../src/game/marble.vert.glsl?raw";
@@ -30,6 +30,9 @@ const ballMat = new ShaderMaterial({
   uniforms: {
     uRadius: { value: 0 },
     uSunDir: { value: SUN_DIRECTION.clone() },
+    uSunColor: { value: SKY_SUN_COLOR.clone() },
+    uSkyZenith: { value: SKY_ZENITH.clone() },
+    uSkyHorizon: { value: SKY_HORIZON.clone() },
     uDeepA: { value: new Color(activeSkin.deepA) },
     uDeepB: { value: new Color(activeSkin.deepB) },
     uSwirl: { value: new Color(activeSkin.swirl) },
@@ -77,6 +80,9 @@ export function syncMarbleVisual(): void {
 
 export function syncMarbleSun(): void {
   ballMat.uniforms.uSunDir.value.copy(SUN_DIRECTION);
+  ballMat.uniforms.uSunColor.value.copy(SKY_SUN_COLOR);
+  ballMat.uniforms.uSkyZenith.value.copy(SKY_ZENITH);
+  ballMat.uniforms.uSkyHorizon.value.copy(SKY_HORIZON);
 }
 
 export function getMarbleSkin(): string {

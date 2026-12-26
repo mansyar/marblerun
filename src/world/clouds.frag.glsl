@@ -1,4 +1,5 @@
 uniform vec3 sunDir;
+uniform vec3 sunColor;
 uniform vec3 horizon;
 uniform vec3 cloudLit;
 uniform vec3 cloudShade;
@@ -53,8 +54,8 @@ void main() {
     vec3 shadeCol = mix(deep, cloudShade, smoothstep(0.2, 0.5, h));
     float cover = smoothstep(0.34, 0.62, h);
     vec3 col = mix(shadeCol, cloudLit, cover * (0.5 + 0.5 * lit));
-    // Bright sun-kissed rims on the tallest puffs.
-    col += vec3(1.0, 0.95, 0.88) * smoothstep(0.58, 0.8, h) * lit * 0.3;
+    // Mood-tinted sun-kissed rims on the tallest puffs.
+    col += sunColor * smoothstep(0.58, 0.8, h) * lit * 0.32;
     // Blue gaps between cloud banks.
     col = mix(mix(deep, cloudShade, 0.3), col, 0.25 + 0.75 * smoothstep(0.26, 0.42, h));
 

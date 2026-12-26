@@ -3,6 +3,7 @@ import { scene, storage } from "clay";
 import * as s from "clay/modeling";
 import { MARBLE_RADIUS } from "../settings";
 import { GameMode, ghostKey } from "./modes";
+import { SUN_DIRECTION } from "../world/environment";
 import marbleVert from "./marble.vert.glsl";
 import ghostFrag from "./ghost.frag.glsl";
 
@@ -34,12 +35,17 @@ const ghostMat = new ShaderMaterial({
     uniforms: {
         uRadius: { value: MARBLE_RADIUS },
         uOpacity: { value: 0.62 },
+        uSunDir: { value: SUN_DIRECTION.clone() },
     },
     vertexShader: marbleVert,
     fragmentShader: ghostFrag,
     transparent: true,
     depthWrite: false,
 });
+
+export function syncGhostSun(): void {
+    ghostMat.uniforms.uSunDir.value.copy(SUN_DIRECTION);
+}
 
 const ghostRoot = new Group();
 ghostRoot.name = "ghostMarble";
