@@ -80,6 +80,26 @@ export const MARBLE_SKINS: MarbleSkin[] = [
         stripe: 0xf2fbff,
         accent: 0xc880ff,
     },
+    {
+        id: "celestial",
+        name: "Celestial",
+        swatch: "linear-gradient(135deg, #10164a 0%, #ffcf5c 52%, #fff8e6 100%)",
+        deepA: 0x0d123d,
+        deepB: 0x29327a,
+        swirl: 0xffd15c,
+        stripe: 0xfffaf0,
+        accent: 0x7ce8ff,
+    },
+    {
+        id: "prism_crown",
+        name: "Prism Crown",
+        swatch: "linear-gradient(135deg, #3a0f5c 0%, #4cf5ff 46%, #ff82c8 100%)",
+        deepA: 0x2b0a47,
+        deepB: 0x1e4c78,
+        swirl: 0x4cf5ff,
+        stripe: 0xfff2fb,
+        accent: 0xff7cc8,
+    },
 ];
 
 export function findMarbleSkin(id: string): MarbleSkin {

@@ -1,5 +1,6 @@
 import type { BestRecord } from "../../src/game/state";
 import { bestKey } from "./modes";
+import { getDailyStreak } from "./daily";
 import {
   computeProgressStats,
   findTrail,
@@ -15,9 +16,12 @@ export {
   isSkinUnlocked,
   isTrailUnlocked,
   medalForTime,
+  styleTierLabel,
   TRAIL_STYLES,
 } from "../../src/shared/progression";
 export type { ProgressStats, TrailDef, TrailId } from "../../src/shared/progression";
+
+const ENDLESS_BEST_KEY = "skyrail.endless.best.v1";
 
 function readBestFor(courseId: string, mode: "classic" | "stars" | "mirror"): BestRecord {
   try {
@@ -33,7 +37,13 @@ function readBestFor(courseId: string, mode: "classic" | "stars" | "mirror"): Be
 }
 
 export function getProgressStats(): ProgressStats {
-  return computeProgressStats(readBestFor);
+  let bestEndless = 0;
+  try {
+    bestEndless = Math.max(0, Number(localStorage.getItem(ENDLESS_BEST_KEY)) || 0);
+  } catch {
+    /* ignore */
+  }
+  return computeProgressStats(readBestFor, getDailyStreak(), bestEndless);
 }
 
 function readSavedTrail(): TrailId {

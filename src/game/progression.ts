@@ -1,6 +1,7 @@
 import { storage } from "clay";
 import type { BestRecord } from "./state";
 import { bestKey } from "./modes";
+import { getDailyStreak } from "./daily";
 import {
     computeProgressStats,
     findTrail,
@@ -16,9 +17,12 @@ export {
     isSkinUnlocked,
     isTrailUnlocked,
     medalForTime,
+    styleTierLabel,
     TRAIL_STYLES,
 } from "../shared/progression";
 export type { ProgressStats, TrailDef, TrailId } from "../shared/progression";
+
+const ENDLESS_BEST_KEY = "skyrail.endless.best.v1";
 
 function readBestFor(courseId: string, mode: "classic" | "stars" | "mirror"): BestRecord {
     const stored = storage.get<BestRecord>(bestKey(courseId, mode), { time: 0, stars: 0 });
@@ -26,7 +30,8 @@ function readBestFor(courseId: string, mode: "classic" | "stars" | "mirror"): Be
 }
 
 export function getProgressStats(): ProgressStats {
-    return computeProgressStats(readBestFor);
+    const bestEndless = Math.max(0, storage.get<number>(ENDLESS_BEST_KEY, 0));
+    return computeProgressStats(readBestFor, getDailyStreak(), bestEndless);
 }
 
 let activeTrail: TrailId = findTrail(storage.get<string>(TRAIL_KEY, "spark")).id;

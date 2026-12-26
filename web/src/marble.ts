@@ -97,7 +97,16 @@ export function setMarbleSkin(id: string): MarbleSkin {
 }
 
 let activeMorph: MorphForm = "glass";
+let gravityMult = 1.0;
 let morphScalePop = 0;
+
+export function setMarbleGravityMult(mult: number): void {
+  gravityMult = mult;
+  const prof = MORPH_PROFILES[activeMorph];
+  if (marbleBody) {
+    marbleBody.setGravityScale(prof.gravityScale * gravityMult, true);
+  }
+}
 
 function applyMarbleAppearance(form: MorphForm): void {
   const prof = MORPH_PROFILES[form];
@@ -122,7 +131,7 @@ export function setMarbleMorph(form: MorphForm): MorphForm {
   applyMarbleAppearance(form);
   const prof = MORPH_PROFILES[form];
   if (marbleBody) {
-    marbleBody.setGravityScale(prof.gravityScale, true);
+    marbleBody.setGravityScale(prof.gravityScale * gravityMult, true);
     marbleBody.setLinearDamping(prof.linearDamping);
   }
   return activeMorph;

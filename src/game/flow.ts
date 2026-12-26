@@ -16,9 +16,12 @@ export type { FlowSnapshot } from "../shared/flow";
 
 const state = createFlowState();
 
+export function readBestStyle(courseId: string, mode: string): number {
+    return Math.max(0, Math.floor(Number(storage.get<number>(flowStyleKey(courseId, mode), 0)) || 0));
+}
+
 export function resetFlow(courseId: string, mode: string): void {
-    const best = storage.get<number>(flowStyleKey(courseId, mode), 0);
-    resetFlowState(state, best);
+    resetFlowState(state, readBestStyle(courseId, mode));
 }
 
 export function saveFlowBest(courseId: string, mode: string): boolean {

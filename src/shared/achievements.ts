@@ -26,6 +26,10 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     { id: "slope_slammer", title: "Heavy Drop", desc: "Land a Lead Slope Slam" },
     { id: "gold_rush", title: "Gold Rush", desc: "Earn 3 Gold medals" },
     { id: "platinum_ace", title: "Skyrail Legend", desc: "Earn a Platinum medal" },
+    { id: "star_master", title: "Star Master", desc: "Collect 25 total stars" },
+    { id: "gold_legend", title: "Golden Run", desc: "Earn 5 Gold medals" },
+    { id: "endless_300", title: "Sky Nomad", desc: "Reach 300 m in Endless" },
+    { id: "streak_7", title: "Dedicated", desc: "Hit a 7-day Daily streak" },
 ];
 
 export function findAchievement(id: string): AchievementDef | undefined {
@@ -42,8 +46,20 @@ export function progressAchievementsFor(stats: ProgressStats): string[] {
     if (stats.golds >= 3) {
         ids.push("gold_rush");
     }
+    if (stats.golds >= 5) {
+        ids.push("gold_legend");
+    }
     if (stats.platinums >= 1) {
         ids.push("platinum_ace");
+    }
+    if (stats.totalStars >= 25) {
+        ids.push("star_master");
+    }
+    if (stats.bestEndlessDist >= 300) {
+        ids.push("endless_300");
+    }
+    if (stats.bestStreak >= 7) {
+        ids.push("streak_7");
     }
     return ids;
 }

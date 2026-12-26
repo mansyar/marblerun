@@ -206,7 +206,25 @@ export function updateSunFollow(target: Vector3): void {
 
 let baseSunIntensity = 2.75;
 let baseHorizonColor = new Color(FOG_COLOR);
+const baseFogColor = new Color(FOG_COLOR);
+const STORM_FOG_COLOR = new Color(0x28364a);
 const FLASH_COLOR = new Color(0xdceeff);
+let stormFogActive = false;
+
+export function setStormFogOverride(enabled: boolean): void {
+  stormFogActive = enabled;
+  if (enabled) {
+    fogObj.color.copy(STORM_FOG_COLOR);
+    fogObj.near = 10;
+    fogObj.far = 58;
+    cloudUniforms.horizon.value.copy(STORM_FOG_COLOR);
+  } else {
+    fogObj.color.copy(baseFogColor);
+    fogObj.near = FOG_START;
+    fogObj.far = FOG_END;
+    cloudUniforms.horizon.value.copy(baseFogColor);
+  }
+}
 
 /** Applies subtle brief lightning brightening during storm courses (0 = normal). */
 export function setLightningFlash(amount: number): void {
@@ -237,7 +255,17 @@ export function applyCourseMood(mood: CourseMood): void {
   cloudUniforms.deep.value.setHex(mood.cloudDeep);
 
   bgColor.setHex(mood.horizon);
-  fogObj.color.setHex(mood.fog);
+  baseFogColor.setHex(mood.fog);
+  if (stormFogActive) {
+    fogObj.color.copy(STORM_FOG_COLOR);
+    fogObj.near = 10;
+    fogObj.far = 58;
+    cloudUniforms.horizon.value.copy(STORM_FOG_COLOR);
+  } else {
+    fogObj.color.setHex(mood.fog);
+    fogObj.near = FOG_START;
+    fogObj.far = FOG_END;
+  }
   sun.color.setHex(mood.sunLightColor);
   baseSunIntensity = mood.sunLightIntensity;
   sun.intensity = baseSunIntensity;

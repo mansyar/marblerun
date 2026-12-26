@@ -49,7 +49,14 @@ const ballMat = new ShaderMaterial({
 });
 
 let activeMorph: MorphForm = "glass";
+let gravityMult = 1.0;
 let morphScalePop = 0;
+
+export function setMarbleGravityMult(mult: number): void {
+    gravityMult = mult;
+    const prof = getMorphProfile(activeMorph);
+    marbleBody.setGravityScale(prof.gravityScale * gravityMult, true);
+}
 
 function applyMarbleAppearance(form: MorphForm): void {
     const prof = getMorphProfile(form);
@@ -94,7 +101,7 @@ export function setMarbleMorph(form: MorphForm): MorphForm {
     morphScalePop = 1.0;
     applyMarbleAppearance(form);
     const prof = getMorphProfile(form);
-    marbleBody.setGravityScale(prof.gravityScale, true);
+    marbleBody.setGravityScale(prof.gravityScale * gravityMult, true);
     marbleBody.setLinearDamping(prof.linearDamping);
     return activeMorph;
 }

@@ -2,7 +2,7 @@ import type { BestRecord, MedalKind } from "../game/state";
 import { COURSES } from "../track/course";
 import { GAME_MODES } from "./modes";
 
-export type TrailId = "spark" | "gold" | "prism" | "nova";
+export type TrailId = "spark" | "gold" | "prism" | "nova" | "eclipse";
 
 export type TrailDef = {
     id: TrailId;
@@ -20,6 +20,8 @@ export type ProgressStats = {
     platinums: number;
     totalStars: number;
     maxPossibleStars: number;
+    bestStreak: number;
+    bestEndlessDist: number;
 };
 
 export const TRAIL_KEY = "skyrail.trail.v1";
@@ -64,6 +66,8 @@ export function medalRank(medal: MedalKind): number {
 
 export function computeProgressStats(
     readBestFor: (courseId: string, mode: "classic" | "stars" | "mirror") => BestRecord,
+    bestStreak: number = 0,
+    bestEndlessDist: number = 0,
 ): ProgressStats {
     let medals = 0;
     let golds = 0;
@@ -102,7 +106,7 @@ export function computeProgressStats(
         }
     }
 
-    return { medals, golds, platinums, totalStars, maxPossibleStars };
+    return { medals, golds, platinums, totalStars, maxPossibleStars, bestStreak, bestEndlessDist };
 }
 
 export const TRAIL_STYLES: TrailDef[] = [
@@ -142,6 +146,15 @@ export const TRAIL_STYLES: TrailDef[] = [
         rainbow: false,
         unlockLabel: "1 Platinum or 4 Gold",
     },
+    {
+        id: "eclipse",
+        name: "Eclipse",
+        swatch: "linear-gradient(135deg, #ffd15c, #4b2d9e)",
+        from: 0xffd15c,
+        to: 0x5c3bc2,
+        rainbow: false,
+        unlockLabel: "300 m Endless or 5d streak",
+    },
 ];
 
 export function isTrailUnlocked(id: TrailId, stats: ProgressStats): boolean {
@@ -152,6 +165,8 @@ export function isTrailUnlocked(id: TrailId, stats: ProgressStats): boolean {
             return stats.totalStars >= 10;
         case "nova":
             return stats.platinums >= 1 || stats.golds >= 4;
+        case "eclipse":
+            return stats.bestEndlessDist >= 300 || stats.bestStreak >= 5;
         default:
             return true;
     }
@@ -170,7 +185,38 @@ export function isSkinUnlocked(skinId: string, stats: ProgressStats): { unlocked
             reason: `2 Platinum or 16 stars (${stats.totalStars}/16)`,
         };
     }
+    if (skinId === "celestial") {
+        return {
+            unlocked: stats.totalStars >= 25,
+            reason: `25 stars (${stats.totalStars}/25)`,
+        };
+    }
+    if (skinId === "prism_crown") {
+        return {
+            unlocked: stats.golds >= 5 || stats.platinums >= 3,
+            reason: `5 Gold (${stats.golds}/5) or 3 Plat`,
+        };
+    }
     return { unlocked: true, reason: "" };
+}
+
+export function styleTierLabel(score: number): string {
+    if (score >= 4500) {
+        return "S+";
+    }
+    if (score >= 2800) {
+        return "S";
+    }
+    if (score >= 1600) {
+        return "A";
+    }
+    if (score >= 800) {
+        return "B";
+    }
+    if (score > 0) {
+        return "C";
+    }
+    return "";
 }
 
 export function findTrail(id: string): TrailDef {

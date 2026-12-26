@@ -15,14 +15,16 @@ export type { FlowSnapshot } from "../../src/shared/flow";
 
 const state = createFlowState();
 
-export function resetFlow(courseId: string, mode: string): void {
-  let best = 0;
+export function readBestStyle(courseId: string, mode: string): number {
   try {
-    best = Math.max(0, Math.floor(Number(localStorage.getItem(flowStyleKey(courseId, mode))) || 0));
+    return Math.max(0, Math.floor(Number(localStorage.getItem(flowStyleKey(courseId, mode))) || 0));
   } catch {
-    best = 0;
+    return 0;
   }
-  resetFlowState(state, best);
+}
+
+export function resetFlow(courseId: string, mode: string): void {
+  resetFlowState(state, readBestStyle(courseId, mode));
 }
 
 export function saveFlowBest(courseId: string, mode: string): boolean {

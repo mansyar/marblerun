@@ -109,6 +109,35 @@
     box-shadow: 0 0 0.5rem rgba(255, 224, 138, 0.8);
 }
 
+.hud-progress-rival {
+    position: absolute;
+    top: -0.13rem;
+    left: 0%;
+    width: 0.56rem;
+    height: 0.56rem;
+    margin-left: -0.28rem;
+    border-radius: 50%;
+    opacity: 0;
+    background: #47e6ff;
+    border: 0.1rem solid #ffffff;
+    box-shadow: 0 0 0.55rem rgba(71, 230, 255, 0.95);
+    transition: opacity 0.2s ease;
+}
+
+.hud-progress-rival.visible {
+    opacity: 1;
+}
+
+.hud-progress-rival.gold {
+    background: #ffd34d;
+    box-shadow: 0 0 0.55rem rgba(255, 211, 77, 0.95);
+}
+
+.hud-progress-rival.platinum {
+    background: #dcf8ff;
+    box-shadow: 0 0 0.65rem rgba(180, 244, 255, 1);
+}
+
 .hud-flow {
     position: absolute;
     top: 2.35rem;
@@ -456,6 +485,54 @@
     box-shadow: 0 0.12rem 0.45rem rgba(6, 30, 70, 0.35);
 }
 
+.mut-select {
+    margin-top: 0.42rem;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    gap: 0.32rem;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+}
+
+.mut-pill {
+    pointer-events: auto;
+    cursor: pointer;
+    border: none;
+    outline: none;
+    border-radius: 999px;
+    padding: 0.2rem 0.62rem;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: rgba(255, 255, 255, 0.82);
+    background: rgba(24, 18, 52, 0.34);
+    box-shadow: inset 0 0 0 0.07rem rgba(210, 178, 255, 0.38);
+}
+
+.mut-pill.active {
+    color: #1f0a3a;
+    background: #e2b8ff;
+    box-shadow: 0 0 0.55rem rgba(208, 138, 255, 0.72);
+}
+
+.track-style {
+    font-family: "Roboto Mono", monospace;
+    font-size: 0.58rem;
+    font-weight: 800;
+    padding: 0.04rem 0.26rem;
+    border-radius: 999px;
+    color: #1f1600;
+    background: #ffe070;
+}
+
+.track-style:empty {
+    display: none;
+}
+
 .trail-select {
     margin-top: 0.55rem;
     display: flex;
@@ -752,6 +829,52 @@
     padding-left: 0.24em;
     color: #fffbef;
     text-shadow: 0 0.22rem 0.8rem rgba(6, 30, 70, 0.65);
+}
+
+.pause-toggles {
+    margin-top: 1.2rem;
+    display: flex;
+    flex-direction: row;
+    gap: 0.55rem;
+    align-items: center;
+    justify-content: center;
+}
+
+.pause-toggles .mute-pill {
+    margin-top: 0;
+}
+
+.hud-replay {
+    position: absolute;
+    bottom: var(--edge-inset);
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.8rem;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.25s ease, visibility 0.25s ease;
+}
+
+.hud-replay.visible {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+}
+
+.hud-replay .mute-pill {
+    margin-top: 0;
+}
+
+.hud-replay-tag {
+    font-family: "Roboto Mono", monospace;
+    font-size: 0.86rem;
+    font-weight: 800;
+    letter-spacing: 0.26em;
+    color: #9ef8ff;
+    text-shadow: 0 0.1rem 0.45rem rgba(6, 30, 70, 0.85);
 }
 
 .mute-pill {

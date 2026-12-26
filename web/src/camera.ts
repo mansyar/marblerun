@@ -2,7 +2,7 @@ import { MathUtils, PerspectiveCamera, Vector3 } from "three";
 import { CenterSample, currentCourse, flatForwardAt, flatRightAt, sampleAt } from "../../src/track/course";
 import { scene } from "./environment";
 
-export type CameraMode = "title" | "chase" | "finish";
+export type CameraMode = "title" | "chase" | "finish" | "replay";
 
 export const gameCamera = new PerspectiveCamera(56, window.innerWidth / Math.max(1, window.innerHeight), 0.08, 1500);
 gameCamera.name = "gameCamera";
@@ -80,6 +80,23 @@ export function updateCamera(
     snapped = true;
     fov = MathUtils.damp(fov, 50, 3, dt);
     roll = MathUtils.damp(roll, 0, 5, dt);
+  } else if (mode === "replay") {
+    orbitTime += dt;
+    flatForwardAt(c, s, FWD);
+    flatRightAt(c, s, RIGHT);
+    const sway = Math.sin(orbitTime * 0.65) * 1.45;
+    DES_POS.copy(marble).addScaledVector(FWD, -4.4);
+    DES_POS.y += 2.35 + Math.sin(orbitTime * 0.45) * 0.35;
+    DES_POS.addScaledVector(RIGHT, sway);
+    DES_LOOK.copy(marble).addScaledVector(FWD, 1.3);
+    DES_LOOK.y += 0.25;
+    const kp = snapped ? 1 - Math.exp(-dt * 5.2) : 1;
+    const kl = snapped ? 1 - Math.exp(-dt * 8.0) : 1;
+    camPos.lerp(DES_POS, kp);
+    camLook.lerp(DES_LOOK, kl);
+    snapped = true;
+    fov = MathUtils.damp(fov, 54, 4, dt);
+    roll = MathUtils.damp(roll, -sway * 0.015, 5, dt);
   } else {
     const finishView = mode === "finish";
     flatForwardAt(c, s, FWD);

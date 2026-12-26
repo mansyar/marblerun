@@ -7,6 +7,7 @@ import { GAME_MODES, GameMode } from "../game/modes";
 import { getActiveTrail, getProgressStats, isSkinUnlocked, isTrailUnlocked, TRAIL_STYLES, TrailId } from "../game/progression";
 import { ACHIEVEMENTS, getUnlockedCount } from "../game/achievements";
 import { formatDailyCountdown, getDailyDateKey } from "../game/daily";
+import { MUTATORS, MutatorId } from "../shared/mutators";
 import type { FlowSnapshot } from "../game/flow";
 
 export const hudActions: {
@@ -20,11 +21,21 @@ export const hudActions: {
     onNextCourse: () => void;
     onSelectSkin: (id: string) => void;
     onSelectTrail: (id: TrailId) => void;
+    onToggleMutator: (id: MutatorId) => void;
+    onCyclePace: () => void;
+    onReplay: () => void;
+    onExitReplay: () => void;
     getActiveMode: () => GameMode;
     getDailyDateKey: () => string;
     getDailyStreak: () => number;
     getFlow: () => FlowSnapshot;
     getCourseMedal: (id: string) => MedalKind;
+    getStyleBadge: (id: string) => string;
+    getRivalProgress: () => { progress: number; kind: string };
+    hasMutator: (id: MutatorId) => boolean;
+    hasActiveMutators: () => boolean;
+    getPaceLabel: () => string;
+    hasReplay: () => boolean;
 } = {
     onStart: () => {},
     onRestart: () => {},
@@ -36,11 +47,21 @@ export const hudActions: {
     onNextCourse: () => {},
     onSelectSkin: () => {},
     onSelectTrail: () => {},
+    onToggleMutator: () => {},
+    onCyclePace: () => {},
+    onReplay: () => {},
+    onExitReplay: () => {},
     getActiveMode: () => "classic",
     getDailyDateKey: () => getDailyDateKey(),
     getDailyStreak: () => 0,
     getFlow: () => ({ score: 0, combo: 1, gauge: 0, label: "", labelSeq: 0, bestScore: 0 }),
     getCourseMedal: () => "none",
+    getStyleBadge: () => "",
+    getRivalProgress: () => ({ progress: -1, kind: "none" }),
+    hasMutator: () => false,
+    hasActiveMutators: () => false,
+    getPaceLabel: () => "GHOST: AUTO",
+    hasReplay: () => false,
 };
 
 function byId(id: string): HTMLElement {
@@ -69,11 +90,15 @@ const pipMarkup = (idPrefix: string, cls: string): string => {
 const courseButtonsMarkup = (): string =>
     COURSES.map(
         (c) =>
-            `<button class="track-pill" data-course="${c.id}" id="track-${c.id}"><span class="track-dot" id="dot-${c.id}"></span>${c.title}</button>`,
+            `<button class="track-pill" data-course="${c.id}" id="track-${c.id}"><span class="track-dot" id="dot-${c.id}"></span>${c.title}<span class="track-style" id="style-${c.id}"></span></button>`,
     ).join("");
 const modeButtonsMarkup = (): string =>
     GAME_MODES.map(
         (m) => `<button class="mode-pill" id="mode-${m.id}" title="${m.shortHint}">${m.label}</button>`,
+    ).join("");
+const mutatorButtonsMarkup = (): string =>
+    MUTATORS.map(
+        (mt) => `<button class="mut-pill" id="mut-${mt.id}" title="${mt.shortHint}">${mt.label}</button>`,
     ).join("");
 const skinSwatchesMarkup = (): string =>
     MARBLE_SKINS.map(
@@ -85,7 +110,7 @@ const trailButtonsMarkup = (): string =>
     ).join("");
 
 root.innerHTML = `
-    <div class="hud-progress"><div class="hud-progress-fill" id="hud-progress-fill"></div></div>
+    <div class="hud-progress"><div class="hud-progress-fill" id="hud-progress-fill"></div><span class="hud-progress-rival" id="hud-progress-rival"></span></div>
     <div class="hud-flow" id="hud-flow">
         <div class="hud-flow-row">
             <span class="hud-flow-mult" id="hud-flow-mult">x1</span>
@@ -112,6 +137,7 @@ root.innerHTML = `
         <div class="title-sub" id="title-sub"></div>
         <div class="track-select" id="track-select">${courseButtonsMarkup()}</div>
         <div class="mode-select" id="mode-select">${modeButtonsMarkup()}</div>
+        <div class="mut-select" id="mut-select">${mutatorButtonsMarkup()}</div>
         <div class="skin-select" id="skin-select">${skinSwatchesMarkup()}</div>
         <div class="trail-select" id="trail-select">${trailButtonsMarkup()}</div>
         <button class="btn btn-primary" id="btn-start">Start Run</button>
@@ -124,7 +150,14 @@ root.innerHTML = `
             <button class="btn btn-ghost" id="btn-pause-restart">Restart</button>
             <button class="btn btn-ghost" id="btn-pause-title">Title</button>
         </div>
-        <button class="mute-pill" id="btn-mute">SOUND ON</button>
+        <div class="pause-toggles">
+            <button class="mute-pill" id="btn-mute">SOUND ON</button>
+            <button class="mute-pill" id="btn-pace">GHOST: AUTO</button>
+        </div>
+    </div>
+    <div class="hud-replay" id="hud-replay">
+        <span class="hud-replay-tag">REPLAY</span>
+        <button class="mute-pill" id="btn-exit-replay">Exit</button>
     </div>
     <div class="screen" id="screen-results">
         <div class="result-medal" id="result-medal">FINISHED</div>
@@ -134,6 +167,7 @@ root.innerHTML = `
         <div class="result-stars" id="result-stars">${pipMarkup("rpip-", "big")}</div>
         <div class="result-buttons">
             <button class="btn btn-primary" id="btn-again">Race Again</button>
+            <button class="btn btn-ghost" id="btn-replay">Replay</button>
             <button class="btn btn-ghost" id="btn-next">Next Course</button>
             <button class="btn btn-ghost" id="btn-title">Title</button>
         </div>
@@ -149,6 +183,8 @@ const speedFillEl = byId("hud-speed-fill");
 const morphOrbEl = byId("morph-orb");
 const morphLabelEl = byId("morph-label");
 const progressFillEl = byId("hud-progress-fill");
+const progressRivalEl = byId("hud-progress-rival");
+const replayOverlayEl = byId("hud-replay");
 const flowEl = byId("hud-flow");
 const flowMultEl = byId("hud-flow-mult");
 const flowScoreEl = byId("hud-flow-score");
@@ -175,10 +211,12 @@ for (let i = 0; i < MAX_STARS; i += 1) {
 }
 const trackButtons = new Map<string, HTMLElement>();
 const trackDots = new Map<string, HTMLElement>();
+const trackStyles = new Map<string, HTMLElement>();
 for (const c of COURSES) {
     const btn = byId(`track-${c.id}`);
     trackButtons.set(c.id, btn);
     trackDots.set(c.id, byId(`dot-${c.id}`));
+    trackStyles.set(c.id, byId(`style-${c.id}`));
     btn.addEventListener("click", () => {
         btn.blur();
         hudActions.onSelectCourse(c.id);
@@ -191,6 +229,15 @@ for (const m of GAME_MODES) {
     btn.addEventListener("click", () => {
         btn.blur();
         hudActions.onSelectMode(m.id);
+    });
+}
+const mutButtons = new Map<string, HTMLElement>();
+for (const mt of MUTATORS) {
+    const btn = byId(`mut-${mt.id}`);
+    mutButtons.set(mt.id, btn);
+    btn.addEventListener("click", () => {
+        btn.blur();
+        hudActions.onToggleMutator(mt.id);
     });
 }
 const skinButtons = new Map<string, HTMLElement>();
@@ -261,6 +308,21 @@ btnMute.addEventListener("click", () => {
     btnMute.blur();
     hudActions.onToggleMute();
 });
+const btnPace = byId("btn-pace");
+btnPace.addEventListener("click", () => {
+    btnPace.blur();
+    hudActions.onCyclePace();
+});
+const btnReplay = byId("btn-replay");
+btnReplay.addEventListener("click", () => {
+    btnReplay.blur();
+    hudActions.onReplay();
+});
+const btnExitReplay = byId("btn-exit-replay");
+btnExitReplay.addEventListener("click", () => {
+    btnExitReplay.blur();
+    hudActions.onExitReplay();
+});
 
 let lastPhase = "";
 let lastStars = -1;
@@ -270,6 +332,8 @@ let lastBestText = "";
 let lastSpeedText = "";
 let lastBoost = false;
 let lastProgressText = "";
+let lastRivalText = "";
+let lastRivalClass = "";
 let lastFlowScore = -1;
 let lastFlowCombo = -1;
 let lastFlowSeq = -1;
@@ -299,11 +363,22 @@ function refreshCourseHeader(): void {
             const medal = hudActions.getCourseMedal(course.id);
             dot.className = medal === "none" ? "track-dot" : `track-dot ${medal}`;
         }
+        const st = trackStyles.get(course.id);
+        if (st !== undefined) {
+            const badge = mode !== "endless" && mode !== "daily" ? hudActions.getStyleBadge(course.id) : "";
+            st.textContent = badge;
+        }
     }
     for (const m of GAME_MODES) {
         const btn = modeButtons.get(m.id);
         if (btn !== undefined) {
             btn.className = m.id === mode ? "mode-pill active" : "mode-pill";
+        }
+    }
+    for (const mt of MUTATORS) {
+        const btn = mutButtons.get(mt.id);
+        if (btn !== undefined) {
+            btn.className = hudActions.hasMutator(mt.id) ? "mut-pill active" : "mut-pill";
         }
     }
     const idx = COURSES.findIndex((item) => item.id === c.id);
@@ -342,7 +417,8 @@ function refreshTitleBest(): void {
             : game.bestTime > 0
               ? `BEST ${formatTime(game.bestTime)}`
               : "BEST —";
-    titleBestEl.textContent = `${bestPart} · MEDALS ${stats.medals}/${COURSES.length} · TROPHIES ${getUnlockedCount()}/${ACHIEVEMENTS.length}`;
+    const unrankedTag = hudActions.hasActiveMutators() ? " · UNRANKED" : "";
+    titleBestEl.textContent = `${bestPart}${unrankedTag} · MEDALS ${stats.medals}/${COURSES.length} · TROPHIES ${getUnlockedCount()}/${ACHIEVEMENTS.length}`;
     refreshCourseHeader();
     refreshSkinSelection();
 }
@@ -356,6 +432,21 @@ export function refreshTrackSelection(): void {
 export function refreshMute(): void {
     btnMute.textContent = game.muted ? "SOUND OFF" : "SOUND ON";
     btnMute.className = game.muted ? "mute-pill muted" : "mute-pill";
+    const paceLabel = hudActions.getPaceLabel();
+    btnPace.textContent = paceLabel;
+    btnPace.className = paceLabel === "GHOST: OFF" ? "mute-pill muted" : "mute-pill";
+}
+
+export function showReplayOverlay(): void {
+    resultsScreen.classList.remove("visible");
+    replayOverlayEl.classList.add("visible");
+}
+
+export function hideReplayOverlay(): void {
+    replayOverlayEl.classList.remove("visible");
+    if (game.phase === "finished") {
+        resultsScreen.classList.add("visible");
+    }
 }
 
 export function showPause(): void {
@@ -436,7 +527,10 @@ export function showResults(): void {
     const isEndless = mode === "endless";
     const isDaily = mode === "daily";
     const flowSnap = hudActions.getFlow();
-    const styleSuffix = flowSnap.score > 0 ? ` · STYLE ${flowSnap.score}` : "";
+    const unranked = hudActions.hasActiveMutators();
+    const styleSuffix = `${flowSnap.score > 0 ? ` · STYLE ${flowSnap.score}` : ""}${unranked ? " · UNRANKED" : ""}`;
+    btnReplay.style.display = hudActions.hasReplay() ? "" : "none";
+    replayOverlayEl.classList.remove("visible");
     const medal = game.medal;
     if (isEndless) {
         resultMedalEl.textContent = "ENDLESS RUN";
@@ -567,6 +661,19 @@ export function syncHud(dt: number): void {
     if (progressText !== lastProgressText) {
         lastProgressText = progressText;
         progressFillEl.style.width = progressText;
+    }
+    const rv = hudActions.getRivalProgress();
+    const rivalCls = rv.progress >= 0 && game.phase === "running" ? `hud-progress-rival visible ${rv.kind}` : "hud-progress-rival";
+    if (rivalCls !== lastRivalClass) {
+        lastRivalClass = rivalCls;
+        progressRivalEl.className = rivalCls;
+    }
+    if (rv.progress >= 0 && game.phase === "running") {
+        const rvPct = `${Math.max(0, Math.min(100, rv.progress * 100)).toFixed(1)}%`;
+        if (rvPct !== lastRivalText) {
+            lastRivalText = rvPct;
+            progressRivalEl.style.left = rvPct;
+        }
     }
     const fl = hudActions.getFlow();
     const showFlow = game.phase === "running" && fl.score > 0;
