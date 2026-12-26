@@ -151,7 +151,7 @@ root.innerHTML = `
     <div class="sheet-card">
       <div class="sheet-tabs">
         <button class="sheet-tab active" id="gtab-style">STYLE</button>
-        <button class="sheet-tab" id="gtab-trophies">TROPHIES <span id="trophy-count">0/10</span></button>
+        <button class="sheet-tab" id="gtab-trophies">TROPHIES <span id="trophy-count">0/${ACHIEVEMENTS.length}</span></button>
       </div>
       <div class="garage-pane active" id="gpane-style">
         <div class="sheet-section">
@@ -504,6 +504,7 @@ let lastBest = "";
 let lastSpeed = "";
 let lastBoost = false;
 let lastProg = "";
+let lastSpeedline = "";
 
 export function refreshSkinSelection(): void {
   const cur = getMarbleSkin();
@@ -716,7 +717,10 @@ export function syncHud(): void {
   const pr = `${(game.progress * 100).toFixed(1)}%`;
   if (pr !== lastProg) { lastProg = pr; progressFillEl.style.width = pr; }
   const sl = game.phase === "running" && !game.paused
-    ? Math.min(1, Math.max(0, (game.speed - 10.0) / 4.2) + (game.boosting ? 0.35 : 0))
-    : 0;
-  speedlinesEl.style.opacity = sl.toFixed(2);
+    ? Math.min(1, Math.max(0, (game.speed - 10.0) / 4.2) + (game.boosting ? 0.35 : 0)).toFixed(2)
+    : "0.00";
+  if (sl !== lastSpeedline) {
+    lastSpeedline = sl;
+    speedlinesEl.style.opacity = sl;
+  }
 }

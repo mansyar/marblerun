@@ -274,7 +274,17 @@ const boostRingVisuals: BoostRingVisual[] = [];
 const sweeperVisuals: SweeperVisual[] = [];
 type SmashWallVisual = { root: Group; broken: boolean };
 type UpdraftVisual = { rings: Object3D[]; height: number; phase: number };
-type WindRibbonVisual = { mesh: Mesh; s: number; dir: 1 | -1; phase: number; speed: number };
+type WindRibbonVisual = {
+    mesh: Mesh;
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    rx: number;
+    rz: number;
+    dir: 1 | -1;
+    phase: number;
+    speed: number;
+};
 const smashWallVisuals: SmashWallVisual[] = [];
 const updraftVisuals: UpdraftVisual[] = [];
 const windRibbonVisuals: WindRibbonVisual[] = [];
@@ -479,10 +489,15 @@ export function rebuildCourseFeatures(): void {
         const count = Math.max(3, Math.min(10, Math.round(span * 0.7)));
         for (let k = 0; k < count; k += 1) {
             const s = cw.s0 + ((k + 0.5) / count) * span;
+            const sm = sampleAt(c, s);
+            const fl = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+            const rx = -sm.tz / fl;
+            const rz = sm.tx / fl;
+            const baseY = sm.y + 0.45;
             const mesh = new Mesh(windStreakGeo, windStreakMat);
             placeOnTrack(mesh, s, 0, 0.35 + (k % 3) * 0.24);
             coursePropsRoot.add(mesh);
-            windRibbonVisuals.push({ mesh, s, dir: cw.dir, phase: k * 0.63 + cw.index * 1.7, speed: 1.45 + (k % 3) * 0.22 });
+            windRibbonVisuals.push({ mesh, baseX: sm.x, baseY, baseZ: sm.z, rx, rz, dir: cw.dir, phase: k * 0.63 + cw.index * 1.7, speed: 1.45 + (k % 3) * 0.22 });
         }
     }
 
@@ -849,6 +864,8 @@ export function checkpointFx(index: number): void {
     }
     v.passed = true;
     v.flash = 1;
+    v.lanternMat.color.set(0xffd76a);
+    v.lanternMat.emissive.set(0xffb020);
     const cp = currentCourse().checkpoints[index - 1];
     if (cp !== undefined) {
         const p = trackPoint(currentCourse(), cp.s, 0, 1.2);
@@ -970,8 +987,6 @@ export function updateFeatures(dt: number, speed: number, grounded: boolean): vo
                 cp.flash = Math.max(0, cp.flash - dt * 1.8);
             }
             const pulse = 1.9 + 0.5 * Math.sin(spinTime * 5.0) + cp.flash * 3.5;
-            cp.lanternMat.color.set(0xffd76a);
-            cp.lanternMat.emissive.set(0xffb020);
             cp.lanternMat.emissiveIntensity = pulse;
         }
     }
@@ -984,16 +999,11 @@ export function updateFeatures(dt: number, speed: number, grounded: boolean): vo
             r.scale.set(sc, 1, sc);
         }
     }
-    const c = currentCourse();
     for (const wr of windRibbonVisuals) {
         const cyc = (spinTime * wr.speed + wr.phase) % 1;
         const lat = (cyc * 2 - 1) * 1.35 * wr.dir;
-        const sm = sampleAt(c, wr.s);
-        const fl = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
-        const rx = -sm.tz / fl;
-        const rz = sm.tx / fl;
-        const baseY = sm.y + 0.45 + Math.sin(spinTime * 2.2 + wr.phase) * 0.14;
-        wr.mesh.position.set(sm.x + rx * lat, baseY, sm.z + rz * lat);
+        const y = wr.baseY + Math.sin(spinTime * 2.2 + wr.phase) * 0.14;
+        wr.mesh.position.set(wr.baseX + wr.rx * lat, y, wr.baseZ + wr.rz * lat);
         const pulse = Math.sin(cyc * Math.PI);
         wr.mesh.scale.set(1, 1, 0.5 + pulse * 0.9);
     }

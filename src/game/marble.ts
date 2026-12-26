@@ -1,4 +1,4 @@
-import { Color, Group, Mesh, Object3D, Quaternion, ShaderMaterial, Vector3 } from "three";
+import { Color, Group, Mesh, Object3D, Quaternion, ShaderMaterial, Vector3, Vector4 } from "three";
 import { scene, storage } from "clay";
 import { Collider, ColliderDesc, RigidBody, RigidBodyDesc, world } from "clay/physics";
 import * as s from "clay/modeling";
@@ -128,6 +128,7 @@ const ballMat = new ShaderMaterial({
         uSwirl: { value: new Color(activeSkin.swirl) },
         uStripe: { value: new Color(activeSkin.stripe) },
         uAccent: { value: new Color(activeSkin.accent) },
+        uFormParams: { value: new Vector4(140.0, 1.45, 0.34, 0.0) },
     },
     vertexShader: marbleVert,
     fragmentShader: marbleFrag,
@@ -151,6 +152,13 @@ function applyMarbleAppearance(form: MorphForm): void {
         ballMat.uniforms.uSwirl.value.setHex(activeSkin.swirl);
         ballMat.uniforms.uStripe.value.setHex(activeSkin.stripe);
         ballMat.uniforms.uAccent.value.setHex(activeSkin.accent);
+    }
+    if (form === "lead") {
+        ballMat.uniforms.uFormParams.value.set(36.0, 0.9, 0.22, 0.0);
+    } else if (form === "bubble") {
+        ballMat.uniforms.uFormParams.value.set(190.0, 1.85, 0.62, 0.85);
+    } else {
+        ballMat.uniforms.uFormParams.value.set(140.0, 1.45, 0.34, 0.0);
     }
 }
 

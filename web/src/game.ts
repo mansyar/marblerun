@@ -18,7 +18,7 @@ import { BestRecord, game, MedalKind } from "../../src/game/state";
 import { COURSES, COURSE_STEP, currentCourse, flatForwardAt, flatRightAt, sampleAt, setCourse } from "../../src/track/course";
 import { applyCourseMood, onWebGLContextState, renderer, scene, setLightningFlash, skyDome, updateSunFollow, webglLost } from "./environment";
 import { applyLandmarkMood } from "./landmarks";
-import { activateCourseWorld, ensureWorldLoaded, hideAllCourseWorlds, prefetchOtherWorlds } from "./world";
+import { activateCourseWorld, ensureWorldLoaded, hideAllCourseWorlds, isWorldLoaded } from "./world";
 import { createMarblePhysics, getMarbleMorph, getMarbleSkin, holdMarble, marbleBody, marbleCollider, marbleMesh, marblePosition, placeMarble, setMarbleMorph, setMarbleSkin, syncMarbleSun, syncMarbleVisual, tickMarbleScale } from "./marble";
 import { MORPH_PROFILES, MorphForm, nextMorphForm } from "./morph";
 import { addCameraShake, addFovKick, gameCamera, setCameraMode, snapCamera, updateCamera } from "./camera";
@@ -158,6 +158,7 @@ function applyLoadedCourse(id: string): void {
 async function selectCourse(id: string): Promise<void> {
   const seq = ++courseSwitchSeq;
   switchingCourse = true;
+  if (!isWorldLoaded(id)) hud.toast("LOADING COURSE...", "info");
   try {
     await ensureWorldLoaded(id);
     if (seq !== courseSwitchSeq) return;
@@ -1009,7 +1010,6 @@ export function initGame(world: RAPIER.World): void {
     hud.toast(`TROPHY: ${def.title.toUpperCase()}`, "good");
   });
   applyLoadedCourse("skyrail");
-  prefetchOtherWorlds();
 
   hud.hudActions.onStart = () => { if (game.phase === "title" && !switchingCourse) { sfx.unlockAudio(); sfx.click(); beginCountdown(); } };
   hud.hudActions.onRestart = () => { if (game.phase === "finished" || game.paused) { sfx.unlockAudio(); sfx.click(); beginCountdown(); } };

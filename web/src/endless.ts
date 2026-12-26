@@ -7,14 +7,11 @@ import {
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   PlaneGeometry,
-  RepeatWrapping,
-  SRGBColorSpace,
-  TextureLoader,
   Vector3,
 } from "three";
 import { CenterSample, COURSE_STEP, sampleAt, trackPoint } from "../../src/track/course";
 import { scene } from "./environment";
-import { propsScene } from "./world";
+import { loadTiledTexture, propsScene } from "./world";
 import { burst } from "./particles";
 
 const PALETTE = [0xf7ecd4, 0xf2683f, 0x2bb3c4, 0xffd152, 0x56d4a4, 0xa88ef0];
@@ -34,18 +31,9 @@ const PROFILE: Array<[number, number]> = [
   [-1.06, 0.48],
 ];
 
-const texLoader = new TextureLoader();
-function loadTex(url: string, srgb: boolean) {
-  const t = texLoader.load(url);
-  t.wrapS = RepeatWrapping;
-  t.wrapT = RepeatWrapping;
-  if (srgb) t.colorSpace = SRGBColorSpace;
-  return t;
-}
-
-const baseMap = loadTex("/assets/textures/materials/ceramic/base_color.jpg", true);
-const normMap = loadTex("/assets/textures/materials/ceramic/normal.jpg", false);
-const roughMap = loadTex("/assets/textures/materials/ceramic/roughness.jpg", false);
+const baseMap = loadTiledTexture("/assets/textures/materials/ceramic/base_color.jpg", 1, 1, true);
+const normMap = loadTiledTexture("/assets/textures/materials/ceramic/normal.jpg", 1, 1, false);
+const roughMap = loadTiledTexture("/assets/textures/materials/ceramic/roughness.jpg", 1, 1, false);
 
 const trackMats = PALETTE.map(
   (color) =>
@@ -215,6 +203,7 @@ function buildFlumeMeshAndCollider(pts: Vector3[], matIndex: number): { mesh: Me
   geo.computeVertexNormals();
 
   const mesh = new Mesh(geo, trackMats[matIndex % trackMats.length]);
+  mesh.userData.ownedGeometry = true;
   mesh.receiveShadow = true;
   mesh.castShadow = true;
 
@@ -473,7 +462,8 @@ function spawnNextChunk(): void {
 function disposeChunk(ch: Chunk): void {
   endlessRoot.remove(ch.group);
   ch.group.traverse((o) => {
-    if (o instanceof Mesh && o.geometry !== iceGeo) o.geometry.dispose();
+    // Only dispose procedurally built flume meshes; never dispose shared geometries cloned from propsScene or iceGeo.
+    if (o instanceof Mesh && o.userData.ownedGeometry) o.geometry.dispose();
   });
   if (physicsWorld) {
     if (ch.collider) physicsWorld.removeCollider(ch.collider, false);

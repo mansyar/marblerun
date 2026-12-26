@@ -14,7 +14,7 @@ const gltfLoader = new GLTFLoader();
 const texCache = new Map<string, Texture>();
 const MAX_ANISO = Math.min(isMobileRenderer ? 2 : 4, renderer.capabilities.getMaxAnisotropy());
 
-function loadTiled(url: string, rx: number, ry: number, srgb: boolean): Texture {
+export function loadTiledTexture(url: string, rx: number, ry: number, srgb: boolean): Texture {
   const key = `${url}|${rx}|${ry}|${srgb ? 1 : 0}`;
   const cached = texCache.get(key);
   if (cached) return cached;
@@ -28,6 +28,22 @@ function loadTiled(url: string, rx: number, ry: number, srgb: boolean): Texture 
   }
   texCache.set(key, t);
   return t;
+}
+
+export function loadSharedTexture(url: string, srgb: boolean = false): Texture {
+  const key = `raw|${url}|${srgb ? 1 : 0}`;
+  const cached = texCache.get(key);
+  if (cached) return cached;
+  const t = texLoader.load(url);
+  if (srgb) {
+    t.colorSpace = SRGBColorSpace;
+  }
+  texCache.set(key, t);
+  return t;
+}
+
+function loadTiled(url: string, rx: number, ry: number, srgb: boolean): Texture {
+  return loadTiledTexture(url, rx, ry, srgb);
 }
 
 const matCache = new Map<string, MeshStandardMaterial>();
@@ -118,10 +134,11 @@ function loadWorld(id: string): Promise<LoadedWorld> {
     const verts: number[] = [];
     const inds: number[] = [];
     const pt = new Vector3();
+    const colMeshes: Mesh[] = [];
     root.traverse((o) => {
       if (!(o instanceof Mesh)) return;
       if (o.name.startsWith("col_")) {
-        o.visible = false;
+        colMeshes.push(o);
       } else {
         o.castShadow = true;
         o.receiveShadow = true;
@@ -141,6 +158,12 @@ function loadWorld(id: string): Promise<LoadedWorld> {
         for (let i = 0; i < pos.count; i += 1) inds.push(base + i);
       }
     });
+
+    // Free hidden collision geometries once extracted into the Rapier trimesh descriptor.
+    for (const cm of colMeshes) {
+      cm.removeFromParent();
+      cm.geometry.dispose();
+    }
 
     const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(inds))
       .setFriction(0.65)
@@ -169,6 +192,10 @@ export async function preloadAssets(onProgress?: (label: string) => void): Promi
   ]);
   propsScene = props;
   propsScene.updateMatrixWorld(true);
+}
+
+export function isWorldLoaded(id: string): boolean {
+  return loadedWorlds.has(id);
 }
 
 /** Ensures a course world GLB + trimesh collider are loaded before activating it. */

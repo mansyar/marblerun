@@ -4,6 +4,8 @@ uniform vec3 uDeepB;
 uniform vec3 uSwirl;
 uniform vec3 uStripe;
 uniform vec3 uAccent;
+// x: sharp specular exponent, y: sharp specular gain, z: Fresnel rim gain, w: thin-film iridescence (0..1)
+uniform vec4 uFormParams;
 
 varying vec3 vLocal;
 varying vec3 vNormalW;
@@ -47,13 +49,16 @@ void main() {
 
     vec3 col = albedo * (hemi * 0.52 + vec3(1.0, 0.95, 0.86) * (0.28 * wrap + 0.58 * ndl));
 
-    // Crisp dual specular lobes + sky Fresnel clearcoat.
-    float specSharp = pow(max(dot(n, h), 0.0), 140.0);
-    float specSoft = pow(max(dot(n, h), 0.0), 22.0);
-    float fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.4);
+    // Crisp dual specular lobes + form-aware Fresnel rim (glass clearcoat, brushed lead, iridescent bubble).
+    float specSharp = pow(max(dot(n, h), 0.0), uFormParams.x);
+    float specSoft = pow(max(dot(n, h), 0.0), mix(22.0, 14.0, step(uFormParams.x, 80.0)));
+    float fresnel = pow(1.0 - max(dot(n, v), 0.0), mix(3.4, 2.2, uFormParams.w));
+    float iridPhase = dot(n, v) * 6.2 + p.y * 2.2 + p.x * 1.4;
+    vec3 iridCol = 0.55 + 0.45 * cos(iridPhase + vec3(0.0, 2.094, 4.188));
+    vec3 rimTint = mix(vec3(0.78, 0.91, 1.0), iridCol, uFormParams.w);
 
-    col += vec3(1.0, 0.97, 0.9) * (specSharp * 1.45 + specSoft * 0.18);
-    col = mix(col, vec3(0.78, 0.91, 1.0), fresnel * 0.34);
+    col += vec3(1.0, 0.97, 0.9) * (specSharp * uFormParams.y + specSoft * (0.18 + 0.14 * step(uFormParams.x, 80.0)));
+    col = mix(col, rimTint, fresnel * uFormParams.z);
 
     // Slight inner glow so rich glass tones stay vibrant in shadow.
     col += albedo * 0.08;

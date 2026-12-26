@@ -6,13 +6,14 @@ import {
   LineSegments,
   Points,
   ShaderMaterial,
-  TextureLoader,
   Vector3,
 } from "three";
 import type { CourseWeather } from "../../src/track/course";
 import { scene } from "./environment";
 
-const softTex = new TextureLoader().load("/assets/textures/particles/soft.png");
+import { loadSharedTexture } from "./world";
+
+const softTex = loadSharedTexture("/assets/textures/particles/soft.png", false);
 
 // --- Rain streaks (1 single LineSegments draw call centered around camera) ---
 const RAIN_COUNT = 260;

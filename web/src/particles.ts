@@ -5,12 +5,13 @@ import {
   Color,
   Points,
   ShaderMaterial,
-  TextureLoader,
   Vector3,
 } from "three";
 import { MAX_DPR, scene } from "./environment";
 
-const softTex = new TextureLoader().load("/assets/textures/particles/soft.png");
+import { loadSharedTexture } from "./world";
+
+const softTex = loadSharedTexture("/assets/textures/particles/soft.png", false);
 
 const MAX_PARTICLES = 240;
 

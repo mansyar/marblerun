@@ -55,6 +55,8 @@ const cloudUniforms = {
     cloudLit: { value: new Color(0xffffff) },
     cloudShade: { value: new Color(0x8fb4e6) },
     deep: { value: new Color(0x6f9fdc) },
+    uDerivDist: { value: 260.0 },
+    uDetail: { value: 1.0 },
 };
 const cloudSea = new Mesh(
     new PlaneGeometry(9000, 9000, 16, 16),

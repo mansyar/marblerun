@@ -306,9 +306,8 @@
   font-size: 0.78rem;
   font-weight: 800;
   letter-spacing: 0.14em;
-  background: rgba(8, 30, 68, 0.46);
-  backdrop-filter: blur(8px);
-  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.52), 0 0.25rem 0.8rem rgba(6, 26, 62, 0.35);
+  background: rgba(8, 30, 68, 0.56);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.56), 0 0.25rem 0.8rem rgba(6, 26, 62, 0.38);
   transition: opacity 0.25s ease, transform 0.12s ease;
   user-select: none;
   -webkit-user-select: none;

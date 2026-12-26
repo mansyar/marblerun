@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Color, Mesh, Quaternion, ShaderMaterial, SphereGeometry, Vector3 } from "three";
+import { Color, Mesh, Quaternion, ShaderMaterial, SphereGeometry, Vector3, Vector4 } from "three";
 import { MARBLE_FRICTION, MARBLE_MASS, MARBLE_RADIUS, MARBLE_RESTITUTION } from "../../src/settings";
 import { CenterSample, currentCourse, sampleAt, trackPoint } from "../../src/track/course";
 import { scene, SUN_DIRECTION } from "./environment";
@@ -56,6 +56,7 @@ const ballMat = new ShaderMaterial({
     uSwirl: { value: new Color(activeSkin.swirl) },
     uStripe: { value: new Color(activeSkin.stripe) },
     uAccent: { value: new Color(activeSkin.accent) },
+    uFormParams: { value: new Vector4(140.0, 1.45, 0.34, 0.0) },
   },
   vertexShader: marbleVert,
   fragmentShader: marbleFrag,
@@ -121,6 +122,13 @@ function applyMarbleAppearance(form: MorphForm): void {
   ballMat.uniforms.uSwirl.value.setHex(src.swirl);
   ballMat.uniforms.uStripe.value.setHex(src.stripe);
   ballMat.uniforms.uAccent.value.setHex(src.accent);
+  if (form === "lead") {
+    ballMat.uniforms.uFormParams.value.set(36.0, 0.9, 0.22, 0.0);
+  } else if (form === "bubble") {
+    ballMat.uniforms.uFormParams.value.set(190.0, 1.85, 0.62, 0.85);
+  } else {
+    ballMat.uniforms.uFormParams.value.set(140.0, 1.45, 0.34, 0.0);
+  }
 }
 
 export function getMarbleMorph(): MorphForm {

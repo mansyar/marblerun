@@ -1,9 +1,9 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { BoxGeometry, CanvasTexture, Group, Material, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, Quaternion, Vector3 } from "three";
+import { AdditiveBlending, BoxGeometry, CanvasTexture, Group, Material, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, Quaternion, Sprite, SpriteMaterial, Vector3 } from "three";
 import { currentCourse, sampleAt, trackPoint } from "../../src/track/course";
 import { MARBLE_RADIUS } from "../../src/settings";
 import { scene } from "./environment";
-import { propsScene } from "./world";
+import { loadSharedTexture, propsScene } from "./world";
 import { burst } from "./particles";
 import { marbleMesh } from "./marble";
 
@@ -24,6 +24,20 @@ const crystalMat = new MeshPhysicalMaterial({ color: 0xb8f3ff, roughness: 0.08, 
 const updraftMat = new MeshBasicMaterial({ color: 0x9ef8ff, transparent: true, opacity: 0.42, depthWrite: false });
 const windStreakMat = new MeshBasicMaterial({ color: 0xdffbff, transparent: true, opacity: 0.36, depthWrite: false });
 const windStreakGeo = new BoxGeometry(0.055, 0.045, 0.62);
+
+// Additive billboard glow halos reusing soft.png for a bloom-like pop with zero post-processing cost.
+const glowTex = loadSharedTexture("/assets/textures/particles/soft.png", false);
+const starGlowMat = new SpriteMaterial({ map: glowTex, color: 0xffd764, transparent: true, opacity: 0.58, blending: AdditiveBlending, depthWrite: false, fog: false });
+const ringGlowMat = new SpriteMaterial({ map: glowTex, color: 0x5beaff, transparent: true, opacity: 0.52, blending: AdditiveBlending, depthWrite: false, fog: false });
+const cpGlowBaseMat = new SpriteMaterial({ map: glowTex, color: 0xffc040, transparent: true, opacity: 0.72, blending: AdditiveBlending, depthWrite: false, fog: false });
+const updraftGlowMat = new SpriteMaterial({ map: glowTex, color: 0x7ef8ff, transparent: true, opacity: 0.36, blending: AdditiveBlending, depthWrite: false, fog: false });
+
+function makeGlow(mat: SpriteMaterial, scale: number, yOffset: number = 0): Sprite {
+  const sp = new Sprite(mat);
+  sp.scale.set(scale, scale, 1);
+  sp.position.y = yOffset;
+  return sp;
+}
 
 // Soft dynamic contact shadow hugging the track directly below the marble.
 function makeShadowTexture(): CanvasTexture {
@@ -142,13 +156,13 @@ propsRoot.name = "courseProps";
 scene.add(propsRoot);
 
 const stars: Array<{ root: Group; spinner: Group; taken: boolean }> = [];
-const checkpoints: Array<{ lanternMat: MeshStandardMaterial; passed: boolean; flash: number }> = [];
+const checkpoints: Array<{ lanternMat: MeshStandardMaterial; glow: Sprite; passed: boolean; flash: number }> = [];
 const bumpers: Array<{ root: Group; pop: number }> = [];
 const jumpPads: Array<{ disc: Object3D | undefined; pop: number }> = [];
-const boostRings: Array<{ root: Group; spinner: Group; pop: number; used: boolean }> = [];
+const boostRings: Array<{ root: Group; spinner: Group; glow: Sprite; pop: number; used: boolean }> = [];
 const smashWalls: Array<{ root: Group; broken: boolean }> = [];
 const updrafts: Array<{ rings: Object3D[]; height: number; phase: number }> = [];
-const windRibbons: Array<{ mesh: Mesh; s: number; dir: 1 | -1; phase: number; speed: number }> = [];
+const windRibbons: Array<{ mesh: Mesh; baseX: number; baseY: number; baseZ: number; rx: number; rz: number; dir: 1 | -1; phase: number; speed: number }> = [];
 const sweepers: Array<{ pivot: Object3D | undefined; paddle: Object3D | undefined; speed: number; phase: number; maxAngleRad: number; angVel: number }> = [];
 const platforms: Array<{
   root: Group;
@@ -209,6 +223,7 @@ export function rebuildCourseFeatures(physicsWorld?: RAPIER.World): void {
     coin.rotation.x = -Math.PI / 2;
     spinner.add(coin);
     root.add(spinner);
+    root.add(makeGlow(starGlowMat, 1.35, 0.05));
     root.position.set(st.x, st.y, st.z);
     propsRoot.add(root);
     stars.push({ root, spinner, taken: false });
@@ -240,9 +255,12 @@ export function rebuildCourseFeatures(physicsWorld?: RAPIER.World): void {
     const lm = new MeshStandardMaterial({ color: 0x37485c, metalness: 0.2, roughness: 0.35, emissive: 0x000000, emissiveIntensity: 0 });
     const arch = cpT.clone(true);
     dressClone(arch, lm);
+    const glow = makeGlow(cpGlowBaseMat, 1.9, 1.75);
+    glow.visible = false;
+    arch.add(glow);
     placeOnTrack(arch, cp.s, 0, 0);
     propsRoot.add(arch);
-    checkpoints.push({ lanternMat: lm, passed: false, flash: 0 });
+    checkpoints.push({ lanternMat: lm, glow, passed: false, flash: 0 });
   }
 
   const fin = finT.clone(true);
@@ -278,9 +296,11 @@ export function rebuildCourseFeatures(physicsWorld?: RAPIER.World): void {
     dressClone(hoop);
     spinner.add(hoop);
     root.add(spinner);
+    const glow = makeGlow(ringGlowMat, 2.55, 0);
+    root.add(glow);
     placeOnTrack(root, rg.s, 0, rg.lift);
     propsRoot.add(root);
-    boostRings.push({ root, spinner, pop: 0, used: false });
+    boostRings.push({ root, spinner, glow, pop: 0, used: false });
   }
 
   for (const iz of c.iceZones) {
@@ -332,6 +352,7 @@ export function rebuildCourseFeatures(physicsWorld?: RAPIER.World): void {
       if (r) rings.push(r);
     }
     root.add(col);
+    root.add(makeGlow(updraftGlowMat, 2.4, 0.75));
     placeOnTrack(root, up.s, up.lateral, -0.35);
     root.scale.set(up.radius * 0.92, 1, up.radius * 0.92);
     propsRoot.add(root);
@@ -343,10 +364,15 @@ export function rebuildCourseFeatures(physicsWorld?: RAPIER.World): void {
     const count = Math.max(3, Math.min(10, Math.round(span * 0.7)));
     for (let k = 0; k < count; k += 1) {
       const s = cw.s0 + ((k + 0.5) / count) * span;
+      const sm = sampleAt(c, s);
+      const fl = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
+      const rx = -sm.tz / fl;
+      const rz = sm.tx / fl;
+      const baseY = sm.y + 0.45;
       const mesh = new Mesh(windStreakGeo, windStreakMat);
       placeOnTrack(mesh, s, 0, 0.35 + (k % 3) * 0.24);
       propsRoot.add(mesh);
-      windRibbons.push({ mesh, s, dir: cw.dir, phase: k * 0.63 + cw.index * 1.7, speed: 1.45 + (k % 3) * 0.22 });
+      windRibbons.push({ mesh, baseX: sm.x, baseY, baseZ: sm.z, rx, rz, dir: cw.dir, phase: k * 0.63 + cw.index * 1.7, speed: 1.45 + (k % 3) * 0.22 });
     }
   }
 
@@ -459,6 +485,9 @@ export function checkpointFx(index: number): void {
   if (!v || !cp) return;
   v.passed = true;
   v.flash = 1;
+  v.lanternMat.color.setHex(0xffd76a);
+  v.lanternMat.emissive.setHex(0xffb020);
+  v.glow.visible = true;
   const p = trackPoint(currentCourse(), cp.s, 0, 1.2);
   burst(p.x, p.y, p.z, 14, 0xffe27a, 0xffffff, 2.0, 4.6, 0.32, 0.68, 0.28, 0, -2.0, 2.2);
 }
@@ -479,7 +508,7 @@ export function getSweeperPaddle(index: number, out: Vector3): number {
 export function resetFeatures(): void {
   sweeperTime = 0;
   for (const s of stars) { s.taken = false; s.root.visible = true; s.spinner.scale.setScalar(1); }
-  for (const cp of checkpoints) { cp.passed = false; cp.flash = 0; cp.lanternMat.color.setHex(0x37485c); cp.lanternMat.emissive.setHex(0x000000); cp.lanternMat.emissiveIntensity = 0; }
+  for (const cp of checkpoints) { cp.passed = false; cp.flash = 0; cp.lanternMat.color.setHex(0x37485c); cp.lanternMat.emissive.setHex(0x000000); cp.lanternMat.emissiveIntensity = 0; cp.glow.visible = false; }
   for (const b of bumpers) { b.pop = 0; b.root.scale.setScalar(1); }
   for (const j of jumpPads) { j.pop = 0; if (j.disc) j.disc.position.y = 0; }
   for (const rg of boostRings) { rg.pop = 0; rg.used = false; rg.root.scale.setScalar(1); }
@@ -552,19 +581,24 @@ export function updateFeatures(dt: number): void {
   for (let i = 0; i < boostRings.length; i += 1) {
     const rg = boostRings[i];
     rg.spinner.rotation.x = spinTime * 1.4 + i * 0.9;
+    const gPulse = 2.45 + 0.28 * Math.sin(spinTime * 3.8 + i * 0.8);
     if (rg.pop > 0) {
       rg.pop = Math.max(0, rg.pop - dt * 3.2);
-      rg.root.scale.setScalar(1 + Math.sin(rg.pop * Math.PI) * 0.32);
+      const bump = Math.sin(rg.pop * Math.PI);
+      rg.root.scale.setScalar(1 + bump * 0.32);
+      rg.glow.scale.set(gPulse + bump * 1.2, gPulse + bump * 1.2, 1);
     } else {
       rg.root.scale.setScalar(1);
+      rg.glow.scale.set(gPulse, gPulse, 1);
     }
   }
   for (const cp of checkpoints) {
     if (cp.passed) {
       if (cp.flash > 0) cp.flash = Math.max(0, cp.flash - dt * 1.8);
-      cp.lanternMat.color.setHex(0xffd76a);
-      cp.lanternMat.emissive.setHex(0xffb020);
-      cp.lanternMat.emissiveIntensity = 1.2 + 0.35 * Math.sin(spinTime * 5.0) + cp.flash * 2.0;
+      const pulse = 0.5 + 0.5 * Math.sin(spinTime * 5.0);
+      cp.lanternMat.emissiveIntensity = 1.2 + 0.35 * (pulse * 2 - 1) + cp.flash * 2.0;
+      const gs = 1.8 + 0.3 * pulse + cp.flash * 1.6;
+      cp.glow.scale.set(gs, gs, 1);
     }
   }
   for (const up of updrafts) {
@@ -576,16 +610,11 @@ export function updateFeatures(dt: number): void {
       r.scale.set(sc, 1, sc);
     }
   }
-  const c = currentCourse();
   for (const wr of windRibbons) {
     const cyc = (spinTime * wr.speed + wr.phase) % 1;
     const lat = (cyc * 2 - 1) * 1.35 * wr.dir;
-    const sm = sampleAt(c, wr.s);
-    const fl = Math.max(1e-6, Math.hypot(sm.tx, sm.tz));
-    const rx = -sm.tz / fl;
-    const rz = sm.tx / fl;
-    const baseY = sm.y + 0.45 + Math.sin(spinTime * 2.2 + wr.phase) * 0.14;
-    wr.mesh.position.set(sm.x + rx * lat, baseY, sm.z + rz * lat);
+    const y = wr.baseY + Math.sin(spinTime * 2.2 + wr.phase) * 0.14;
+    wr.mesh.position.set(wr.baseX + wr.rx * lat, y, wr.baseZ + wr.rz * lat);
     const pulse = Math.sin(cyc * Math.PI);
     wr.mesh.scale.set(1, 1, 0.5 + pulse * 0.9);
   }

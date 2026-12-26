@@ -3,6 +3,8 @@ uniform vec3 horizon;
 uniform vec3 cloudLit;
 uniform vec3 cloudShade;
 uniform vec3 deep;
+uniform float uDerivDist;
+uniform float uDetail;
 
 varying vec3 vWorld;
 
@@ -20,8 +22,11 @@ float field(vec2 p) {
     v += 0.5000 * octave(vec2(p.x *  0.8253 - p.y *  0.5646, p.x *  0.5646 + p.y *  0.8253), 0.0500, 0.0);
     v += 0.2500 * octave(vec2(p.x * -0.0791 - p.y *  0.9969, p.x *  0.9969 + p.y * -0.0791), 0.1035, 1.0);
     v += 0.1250 * octave(vec2(p.x * -0.9041 - p.y *  0.4274, p.x *  0.4274 + p.y * -0.9041), 0.2142, 2.0);
-    v += 0.0625 * octave(vec2(p.x * -0.8206 - p.y * -0.5716, p.x * -0.5716 + p.y * -0.8206), 0.4435, 3.0);
-    return v * 1.0667;
+    if (uDetail > 0.5) {
+        v += 0.0625 * octave(vec2(p.x * -0.8206 - p.y * -0.5716, p.x * -0.5716 + p.y * -0.8206), 0.4435, 3.0);
+        return v * 1.0667;
+    }
+    return v * 1.1429;
 }
 
 void main() {
@@ -38,7 +43,7 @@ void main() {
 
     float h = field(p);
     float lit = 0.6;
-    if (d < 260.0) {
+    if (d < uDerivDist) {
         // Directional derivative toward the sun gives soft fake lighting on nearby cloud tops.
         vec2 sun = normalize(sunDir.xz) * 14.0;
         float hSun = field(p + sun);
