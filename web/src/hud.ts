@@ -5,7 +5,7 @@ import { getMarbleSkin, MARBLE_SKINS } from "./marble";
 import { drive, getSteerMode, isTiltSupported, isTouchDevice, onTouchDetected, setSteerMode, touchState } from "./input";
 import { haptics, isHapticsEnabled, toggleHaptics } from "./haptics";
 import { GAME_MODES, GameMode } from "./modes";
-import { getActiveTrail, getProgressStats, isSkinUnlocked, TRAIL_STYLES, TrailId } from "./progression";
+import { getActiveTrail, getProgressStats, isSkinUnlocked, isTrailUnlocked, TRAIL_STYLES, TrailId } from "./progression";
 import { ACHIEVEMENTS, getUnlockedCount, isAchievementUnlocked } from "./achievements";
 import { fetchLeaderboard, getPlayerName, LeaderboardEntry, setPlayerName } from "./online";
 import { MORPH_PROFILES, MorphForm } from "./morph";
@@ -583,10 +583,10 @@ export function refreshSkinSelection(): void {
     $(`skin-lock-${sk.id}`).textContent = check.unlocked ? "" : check.reason;
   }
   for (const tr of TRAIL_STYLES) {
-    const unlocked = tr.isUnlocked(stats);
+    const unlocked = isTrailUnlocked(tr.id, stats);
     const el = $(`trail-${tr.id}`);
     el.className = `cos-card trail${tr.id === curTrail.id ? " active" : ""}${unlocked ? "" : " locked"}`;
-    $(`trail-lock-${tr.id}`).textContent = unlocked ? "" : tr.unlockLabel ?? "Locked";
+    $(`trail-lock-${tr.id}`).textContent = unlocked ? "" : tr.unlockLabel || "Locked";
   }
   dockGarageVal.textContent = curSkinDef.name.toUpperCase();
   dockSkinDot.style.background = curSkinDef.swatch;

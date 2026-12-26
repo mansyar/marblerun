@@ -15,5 +15,5 @@
       "three": ["./node_modules/@types/three"]
     }
   },
-  "include": ["src", "../src/track", "../src/settings.ts", "../src/game/state.ts"]
+  "include": ["src", "../src/track", "../src/shared", "../src/settings.ts", "../src/game/state.ts"]
 }
