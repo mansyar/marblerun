@@ -380,7 +380,7 @@
 
 #screen-title {
     justify-content: flex-start;
-    padding-top: 7vh;
+    padding-top: 4vh;
     background: radial-gradient(ellipse at 50% 42%, rgba(8, 30, 70, 0.0) 30%, rgba(8, 30, 70, 0.42) 100%);
 }
 
@@ -393,8 +393,8 @@
 }
 
 .title-main {
-    margin: 0.3rem 0 0 0;
-    font-size: 6.6rem;
+    margin: 0.15rem 0 0 0;
+    font-size: 6rem;
     font-weight: 900;
     line-height: 1;
     letter-spacing: 0.09em;
@@ -403,8 +403,8 @@
 }
 
 .title-sub {
-    margin-top: 1.15rem;
-    font-size: 1.3rem;
+    margin-top: 0.65rem;
+    font-size: 1.18rem;
     font-weight: 500;
     letter-spacing: 0.08em;
     color: rgba(255, 255, 255, 0.95);
@@ -412,24 +412,25 @@
 }
 
 .track-select {
-    margin-top: 1.3rem;
+    margin-top: 0.9rem;
     display: flex;
     flex-direction: row;
-    flex-wrap: wrap;
-    gap: 0.55rem;
+    flex-wrap: nowrap;
+    gap: 0.38rem;
     align-items: center;
     justify-content: center;
-    max-width: 58rem;
+    width: auto;
 }
 
 .mode-select {
-    margin-top: 0.65rem;
+    margin-top: 0.5rem;
     display: flex;
     flex-direction: row;
-    flex-wrap: wrap;
-    gap: 0.45rem;
+    flex-wrap: nowrap;
+    gap: 0.36rem;
     align-items: center;
     justify-content: center;
+    width: auto;
 }
 
 .mode-pill {
@@ -438,11 +439,12 @@
     border: none;
     outline: none;
     border-radius: 999px;
-    padding: 0.32rem 0.9rem;
-    font-size: 0.74rem;
+    padding: 0.28rem 0.78rem;
+    font-size: 0.7rem;
     font-weight: 700;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
+    white-space: nowrap;
     color: rgba(255, 255, 255, 0.88);
     background: rgba(8, 30, 68, 0.3);
     box-shadow: inset 0 0 0 0.08rem rgba(255, 255, 255, 0.42);
@@ -495,17 +497,18 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.36rem;
     border: none;
     outline: none;
     border-radius: 999px;
-    padding: 0.46rem 1.25rem;
-    font-size: 0.92rem;
+    padding: 0.34rem 0.78rem;
+    font-size: 0.72rem;
     font-weight: 700;
-    letter-spacing: 0.12em;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
+    white-space: nowrap;
     color: rgba(255, 255, 255, 0.92);
-    background: rgba(8, 30, 68, 0.34);
+    background: rgba(8, 30, 68, 0.36);
     box-shadow: inset 0 0 0 0.1rem rgba(255, 255, 255, 0.55);
     transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
 }
@@ -551,7 +554,7 @@
 }
 
 .skin-select {
-    margin-top: 0.9rem;
+    margin-top: 0.65rem;
     display: flex;
     flex-direction: row;
     gap: 0.65rem;
@@ -596,7 +599,7 @@
 }
 
 .btn-primary {
-    margin-top: 1.9rem;
+    margin-top: 1.05rem;
     color: #3a1a00;
     background: linear-gradient(180deg, #ffe07a, #ffa72e);
     box-shadow: 0 0.32rem 0 #c2620c, 0 0.9rem 1.8rem rgba(6, 30, 70, 0.4);
@@ -630,13 +633,13 @@
 }
 
 .title-meta {
-    margin-top: 1.25rem;
+    margin-top: 0.85rem;
     font-family: "Roboto Mono", monospace;
-    font-size: 0.98rem;
+    font-size: 0.92rem;
     font-weight: 700;
-    letter-spacing: 0.16em;
-    color: rgba(255, 255, 255, 0.95);
-    text-shadow: 0 0.1rem 0.4rem rgba(6, 30, 70, 0.7);
+    letter-spacing: 0.15em;
+    color: rgba(255, 255, 255, 0.98);
+    text-shadow: 0 0.12rem 0.45rem rgba(4, 20, 48, 0.92), 0 0 0.18rem rgba(4, 20, 48, 0.85);
 }
 
 .title-hint {

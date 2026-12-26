@@ -248,11 +248,24 @@ function sampleSegmentPoints(pts: Vector3[], startS: number): { samples: CenterS
   return { samples: out, endS: startS + total };
 }
 
-function buildFlumeMeshAndCollider(pts: Vector3[], matIndex: number): { mesh: Mesh; collider: RAPIER.Collider | null } {
+const START_CAP_TRIS: number[] = [
+  10, 1, 0,
+  10, 9, 1,
+  9, 2, 1,
+  9, 3, 2,
+  9, 8, 3,
+  8, 4, 3,
+  8, 5, 4,
+  8, 7, 5,
+  7, 6, 5,
+];
+
+function buildFlumeMeshAndCollider(pts: Vector3[], matIndex: number, capStart: boolean = false): { mesh: Mesh; collider: RAPIER.Collider | null } {
   const pCount = PROFILE.length;
   const rCount = pts.length;
-  const positions = new Float32Array(rCount * pCount * 3);
-  const uvs = new Float32Array(rCount * pCount * 2);
+  const extraVerts = capStart ? pCount : 0;
+  const positions = new Float32Array((rCount * pCount + extraVerts) * 3);
+  const uvs = new Float32Array((rCount * pCount + extraVerts) * 2);
   const indices: number[] = [];
 
   const tangent = new Vector3();
@@ -286,6 +299,22 @@ function buildFlumeMeshAndCollider(pts: Vector3[], matIndex: number): { mesh: Me
       const c = (i + 1) * pCount + jn;
       const d = (i + 1) * pCount + j;
       indices.push(a, b, c, a, c, d);
+    }
+  }
+
+  if (capStart) {
+    const capBase = rCount * pCount;
+    for (let j = 0; j < pCount; j += 1) {
+      const [u, v] = PROFILE[j];
+      const dst = capBase + j;
+      positions[dst * 3] = positions[j * 3];
+      positions[dst * 3 + 1] = positions[j * 3 + 1];
+      positions[dst * 3 + 2] = positions[j * 3 + 2];
+      uvs[dst * 2] = u * 0.55;
+      uvs[dst * 2 + 1] = v * 0.55;
+    }
+    for (let k = 0; k < START_CAP_TRIS.length; k += 1) {
+      indices.push(capBase + START_CAP_TRIS[k]);
     }
   }
 
@@ -360,6 +389,7 @@ function attachChunkProps(chunk: Chunk, isOpening: boolean, kind: "straight" | "
     const sm = sampleAt(endlessCourse, 2.2);
     sg.position.copy(trackPoint(endlessCourse, 2.2, 0, 0));
     sg.rotation.set(0, Math.atan2(-sm.tz, sm.tx), 0);
+    sg.scale.set(1, 1, 1.3);
     chunk.group.add(sg);
   }
 
@@ -371,6 +401,7 @@ function attachChunkProps(chunk: Chunk, isOpening: boolean, kind: "straight" | "
     const sm = sampleAt(endlessCourse, fs);
     fin.position.copy(trackPoint(endlessCourse, fs, 0, 0));
     fin.rotation.set(0, Math.atan2(-sm.tz, sm.tx), 0);
+    fin.scale.set(1, 1, 1.12);
     chunk.group.add(fin);
     return;
   }
@@ -383,6 +414,7 @@ function attachChunkProps(chunk: Chunk, isOpening: boolean, kind: "straight" | "
     const sm = sampleAt(endlessCourse, cs);
     cp.position.copy(trackPoint(endlessCourse, cs, 0, 0));
     cp.rotation.set(0, Math.atan2(-sm.tz, sm.tx), 0);
+    cp.scale.set(1, 1, 1.3);
     chunk.group.add(cp);
     dailyCheckpoints.push({ index: dailyCheckpoints.length + 1, s: cs, lanternMat: lm, passed: false, flash: 0 });
   }
@@ -585,7 +617,7 @@ function spawnNextChunk(): void {
     const len = isOpening ? 11 : isFinish ? 10 : kind === "drop" ? 10 + rng() * 4 : 8 + rng() * 5;
     const dy = isOpening ? -0.4 : isFinish ? -0.25 : kind === "drop" ? -(2.2 + diff * 1.4) : -(0.5 + rng() * 0.8);
     const pts = makeStraightPts(headPos, headTheta, len, dy, kind === "drop" ? "smooth" : "linear");
-    const built = buildFlumeMeshAndCollider(pts, colorIdx++);
+    const built = buildFlumeMeshAndCollider(pts, colorIdx++, isOpening);
     group.add(built.mesh);
     collider = built.collider;
     const seg = sampleSegmentPoints(pts, headS);
